@@ -1,0 +1,78 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Cairo", system-ui, -apple-system, sans-serif;
+  --font-quran: "Amiri Quran", "Amiri", serif;
+  --color-emerald-deep: #0F5132;
+  --color-emerald-mid: #145A32;
+  --color-gold-warm: #C59B27;
+  --color-gold-bright: #D4AF37;
+  --color-ivory-bg: #FAF8F5;
+  --color-slate-ink: #1E293B;
+}
+
+@layer base {
+  html {
+    direction: rtl;
+    font-family: "Cairo", system-ui, -apple-system, sans-serif;
+    background-color: #FAF8F5;
+    color: #1E293B;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    min-height: 100dvh;
+    background-color: #FAF8F5;
+    position: relative;
+    overflow-x: hidden;
+  }
+}
+
+/* Subtle Islamic Geometric Arabesque SVG Watermark (3-4% opacity) */
+.islamic-watermark {
+  background-color: #FAF8F5;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%230F5132' stroke-opacity='0.04' stroke-width='1.1'%3E%3Cpath d='M60 10L72 36L100 32L88 58L110 74L84 84L88 110L60 98L32 110L36 84L10 74L32 58L20 32L48 36Z'/%3E%3Ccircle cx='60' cy='60' r='18' stroke='%23C59B27' stroke-opacity='0.045'/%3E%3Cpath d='M0 0L20 20M120 0L100 20M0 120L20 100M120 120L100 100'/%3E%3C/g%3E%3C/svg%3E");
+  background-repeat: repeat;
+}
+
+.font-quran {
+  font-family: "Amiri Quran", "Amiri", serif;
+}
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+}
+
+.animate-pulse-ring {
+  animation: pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+/* Custom sleek scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1ede6;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c5b9a5;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #0F5132;
+}

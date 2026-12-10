@@ -1,0 +1,802 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  BookOpen,
+  CheckCircle2,
+  ClipboardCheck,
+  Clock,
+  Loader2,
+  MapPin,
+  Megaphone,
+  MessageCircle,
+  Phone,
+  Plus,
+  RotateCcw,
+  Trash2,
+  UserCheck,
+  UserX,
+} from 'lucide-react'
+import { supabase, uploadAudioBlob } from '../lib/supabase'
+import type {
+  Chapter,
+  Lesson,
+  Profile,
+  Submission,
+  SubmissionStatus,
+  TimestampComment,
+} from '../types/database'
+import {
+  EXPIRED_AUDIO_NOTICE,
+  formatArabicDate,
+  formatDuration,
+  STATUS_META,
+} from '../utils/formatters'
+import { AnnouncementsManager } from './AnnouncementsManager'
+import { useToast } from './ToastProvider'
+import { VoiceRecorder } from './VoiceRecorder'
+import { WaveformPlayer } from './WaveformPlayer'
+
+interface ReviewDashboardProps {
+  currentUser: Profile
+  chapters: Chapter[]
+  lessons: Lesson[]
+  focusedSubmissionId?: string | null
+  onClearFocusedSubmission?: () => void
+  onAnnouncementChanged: () => void
+}
+
+interface SubmissionReviewPanelProps {
+  submission: Submission
+  currentUser: Profile
+  isFullReviewer: boolean
+  onSaved: () => Promise<void>
+}
+
+function SubmissionReviewPanel({
+  submission,
+  currentUser,
+  isFullReviewer,
+  onSaved,
+}: SubmissionReviewPanelProps) {
+  const { showToast } = useToast()
+  const [notes, setNotes] = useState(submission.teacher_notes ?? '')
+  const [pinTime, setPinTime] = useState(0)
+  const [pinText, setPinText] = useState('')
+  const [pins, setPins] = useState<TimestampComment[]>(
+    submission.timestamp_comments ?? []
+  )
+  const [replyBlob, setReplyBlob] = useState<Blob | null>(null)
+  const [isSaving, setIsSaving] = useState(false)
+
+  const handleAddPin = () => {
+    if (!pinText.trim()) {
+      showToast('اكتب نص الملاحظة قبل إضافتها', 'warning')
+      return
+    }
+    const nextPin: TimestampComment = {
+      time: Math.max(0, Math.floor(pinTime)),
+      comment: pinText.trim(),
+      author_name: currentUser.full_name,
+    }
+    setPins((prev) => [...prev, nextPin].sort((a, b) => a.time - b.time))
+    setPinText('')
+  }
+
+  const handleRemovePin = (idx: number) => {
+    setPins((prev) => prev.filter((_, i) => i !== idx))
+  }
+
+  const handleSubmitReview = async (nextStatus: SubmissionStatus) => {
+    if (!supabase) return
+    setIsSaving(true)
+
+    try {
+      let teacherAudioPath = submission.teacher_audio_url
+      if (replyBlob) {
+        teacherAudioPath = await uploadAudioBlob(
+          replyBlob,
+          'feedback',
+          currentUser.id
+        )
+      }
+
+      const { error: updateErr } = await supabase
+        .from('submissions')
+        .update({
+          status: nextStatus,
+          reviewed_by: currentUser.id,
+          reviewer_role: currentUser.role,
+          teacher_notes: notes.trim(),
+          timestamp_comments: pins,
+          teacher_audio_url: teacherAudioPath,
+          reviewed_at: new Date().toISOString(),
+        })
+        .eq('id', submission.id)
+
+      if (updateErr) {
+        showToast(`تعذر حفظ التصحيح: ${updateErr.message}`, 'error')
+        return
+      }
+
+      if (
+        nextStatus === 'approved' &&
+        submission.status !== 'approved' &&
+        submission.student
+      ) {
+        const currentPoints = submission.student.points ?? 0
+        await supabase
+          .from('profiles')
+          .update({ points: currentPoints + 10 })
+          .eq('id', submission.student.id)
+      }
+
+      const label = STATUS_META[nextStatus].label
+      showToast(`تم حفظ التقييم وإرسال الإشعار: ${label}`, 'success')
+      setReplyBlob(null)
+      await onSaved()
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'حدث خطأ أثناء حفظ التصحيح',
+        'error'
+      )
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-start justify-between flex-wrap gap-3 border-b border-slate-100 pb-4">
+        <div>
+          <h2 className="text-lg font-extrabold text-[#1E293B]">
+            تلاوة: {submission.student?.full_name}
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+            {submission.lesson?.title} • المدة{' '}
+            {formatDuration(submission.duration_seconds)}
+          </p>
+        </div>
+        <span
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
+            STATUS_META[submission.status].badgeClass
+          }`}
+        >
+          {STATUS_META[submission.status].label}
+        </span>
+      </div>
+
+      {submission.audio_expired ? (
+        <div className="flex items-center gap-2.5 px-4 py-3.5 rounded-2xl bg-[#FAF8F5] border border-slate-200 text-xs sm:text-sm text-slate-600 font-medium">
+          <Clock className="w-4 h-4 text-[#C59B27] shrink-0" />
+          <span>{EXPIRED_AUDIO_NOTICE}</span>
+        </div>
+      ) : (
+        <WaveformPlayer
+          audioSource={submission.audio_url}
+          label="تسجيل الطالب"
+          comments={pins}
+          allowSpeedControl
+          onSelectTimestamp={(sec) => setPinTime(sec)}
+        />
+      )}
+
+      {!submission.audio_expired && (
+        <div className="rounded-2xl bg-[#FAF8F5] border border-slate-200 p-4 space-y-3">
+          <div className="flex items-center gap-2 text-xs font-bold text-[#0F5132]">
+            <MapPin className="w-4 h-4 text-[#C59B27]" />
+            <span>إضافة ملاحظة مرتبطة بالثانية</span>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <div className="flex items-center gap-2 shrink-0">
+              <label className="text-xs font-semibold text-slate-600">
+                الثانية:
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={pinTime}
+                onChange={(e) =>
+                  setPinTime(Math.max(0, Number(e.target.value) || 0))
+                }
+                className="w-20 px-2.5 py-2 min-h-[42px] rounded-xl border border-slate-300 bg-white text-center font-mono text-sm"
+              />
+              <span className="text-xs font-mono text-slate-500">
+                ({formatDuration(pinTime)})
+              </span>
+            </div>
+
+            <input
+              type="text"
+              value={pinText}
+              onChange={(e) => setPinText(e.target.value)}
+              placeholder="مثال: انتبه لغنة الإخفاء هنا"
+              className="flex-1 px-3.5 py-2 min-h-[42px] rounded-xl border border-slate-300 bg-white text-sm outline-none focus:border-[#0F5132]"
+            />
+
+            <button
+              type="button"
+              onClick={handleAddPin}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[42px] rounded-xl bg-[#C59B27] text-white font-bold text-xs sm:text-sm hover:bg-[#b0891f] transition-colors shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              تثبيت
+            </button>
+          </div>
+
+          {pins.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {pins.map((p, idx) => (
+                <div
+                  key={idx}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-amber-200 text-xs"
+                >
+                  <span className="font-mono font-bold text-[#0F5132]">
+                    {formatDuration(p.time)}
+                  </span>
+                  <span className="text-slate-700">{p.comment}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemovePin(idx)}
+                    className="text-rose-500 hover:text-rose-700"
+                    aria-label="حذف الملاحظة الزمنية"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {!submission.audio_expired && (
+        <div className="space-y-2">
+          <label className="block text-xs font-bold text-slate-700">
+            رد صوتي تصحيحي (اختياري)
+          </label>
+          {submission.teacher_audio_url && !replyBlob && (
+            <WaveformPlayer
+              audioSource={submission.teacher_audio_url}
+              label="الرد الصوتي المحفوظ حالياً"
+              height={42}
+              compact
+            />
+          )}
+          <VoiceRecorder compact onRecorded={(blob) => setReplyBlob(blob)} />
+        </div>
+      )}
+
+      <div className="space-y-1.5">
+        <label className="block text-xs font-bold text-slate-700">
+          ملاحظات مكتوبة للطالب
+        </label>
+        <textarea
+          rows={3}
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          placeholder="اكتب توجيهاتك للطالب حول المخارج والصفات وأحكام التلاوة..."
+          className="w-full px-4 py-3 rounded-xl border border-slate-300 focus:border-[#0F5132] focus:ring-2 focus:ring-[#0F5132]/20 outline-none text-sm"
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-slate-100">
+        <button
+          type="button"
+          disabled={isSaving}
+          onClick={() => void handleSubmitReview('needs_revision')}
+          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[46px] rounded-xl border border-rose-300 bg-rose-50 text-rose-800 font-bold text-sm hover:bg-rose-100 disabled:opacity-60 transition-colors"
+        >
+          {isSaving ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <RotateCcw className="w-4 h-4" />
+          )}
+          طلب إعادة التلاوة
+        </button>
+
+        {isFullReviewer ? (
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={() => void handleSubmitReview('approved')}
+            className="inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[46px] rounded-xl bg-[#0F5132] text-white font-bold text-sm hover:bg-[#145A32] disabled:opacity-60 transition-colors shadow-sm"
+          >
+            {isSaving ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-[#FDE68A]" />
+            )}
+            اعتماد التلاوة (مقبول)
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={() => void handleSubmitReview('supervisor_checked')}
+            className="inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[46px] rounded-xl bg-sky-700 text-white font-bold text-sm hover:bg-sky-800 disabled:opacity-60 transition-colors shadow-sm"
+          >
+            {isSaving ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <UserCheck className="w-4 h-4" />
+            )}
+            تمت المراجعة المبدئية (جاهز للشيخ)
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function ReviewDashboard({
+  currentUser,
+  chapters,
+  lessons,
+  focusedSubmissionId,
+  onClearFocusedSubmission,
+  onAnnouncementChanged,
+}: ReviewDashboardProps) {
+  const { showToast } = useToast()
+  const [section, setSection] = useState<'queue' | 'announcements'>('queue')
+  const [selectedChapterId, setSelectedChapterId] = useState<string>('all')
+  const [selectedLessonId, setSelectedLessonId] = useState<string>(
+    () => lessons[0]?.id ?? 'all'
+  )
+  const [studentViewTab, setStudentViewTab] = useState<
+    'pending' | 'history' | 'unrecorded'
+  >('pending')
+  const [submissions, setSubmissions] = useState<Submission[]>([])
+  const [students, setStudents] = useState<Profile[]>([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+
+  const cleanupTriggeredRef = useRef(false)
+  const canManageAnnouncements =
+    currentUser.role === 'teacher' || currentUser.role === 'admin'
+  const isFullReviewer =
+    currentUser.role === 'teacher' || currentUser.role === 'admin'
+
+  useEffect(() => {
+    if (cleanupTriggeredRef.current || !supabase || !canManageAnnouncements) return
+    cleanupTriggeredRef.current = true
+    void supabase.rpc('cleanup_expired_audio').then(() => {
+      // Silent background lifecycle cleanup
+    })
+  }, [canManageAnnouncements])
+
+  const fetchData = useCallback(async () => {
+    if (!supabase) return
+    setIsLoading(true)
+
+    const [subsRes, studentsRes] = await Promise.all([
+      supabase
+        .from('submissions')
+        .select(
+          '*, student:profiles!student_id(id, full_name, phone, points), lesson:lessons!lesson_id(id, title, level_order, chapter_id), reviewer:profiles!reviewed_by(id, full_name, role)'
+        )
+        .order('created_at', { ascending: true }),
+      supabase
+        .from('profiles')
+        .select('*')
+        .eq('role', 'student')
+        .eq('is_active', true)
+        .order('full_name', { ascending: true }),
+    ])
+
+    if (subsRes.error) {
+      showToast(`تعذر تحميل التلاوات: ${subsRes.error.message}`, 'error')
+    } else if (subsRes.data) {
+      setSubmissions(subsRes.data as unknown as Submission[])
+    }
+
+    if (!studentsRes.error && studentsRes.data) {
+      setStudents(studentsRes.data as Profile[])
+    }
+    setIsLoading(false)
+  }, [showToast])
+
+  useEffect(() => {
+    void fetchData()
+  }, [fetchData])
+
+  // Focus a specific submission if user clicked a notification
+  useEffect(() => {
+    if (!focusedSubmissionId || submissions.length === 0) return
+    const target = submissions.find((s) => s.id === focusedSubmissionId)
+    if (target) {
+      setSection('queue')
+      setSelectedChapterId(target.lesson?.chapter_id ?? 'all')
+      setSelectedLessonId(target.lesson_id)
+      setStudentViewTab(
+        target.status === 'pending' || target.status === 'supervisor_checked'
+          ? 'pending'
+          : 'history'
+      )
+      setSelectedId(target.id)
+      onClearFocusedSubmission?.()
+    }
+  }, [focusedSubmissionId, submissions, onClearFocusedSubmission])
+
+  const visibleLessons = useMemo(() => {
+    if (selectedChapterId === 'all') return lessons
+    return lessons.filter((l) => l.chapter_id === selectedChapterId)
+  }, [lessons, selectedChapterId])
+
+  const effectiveLessonId = useMemo(() => {
+    if (selectedLessonId === 'all') return 'all'
+    if (visibleLessons.some((l) => l.id === selectedLessonId)) {
+      return selectedLessonId
+    }
+    return visibleLessons[0]?.id ?? 'all'
+  }, [selectedLessonId, visibleLessons])
+
+  const lessonScopedSubmissions = useMemo(() => {
+    if (effectiveLessonId === 'all') {
+      if (selectedChapterId === 'all') return submissions
+      const lessonIds = new Set(visibleLessons.map((l) => l.id))
+      return submissions.filter((s) => lessonIds.has(s.lesson_id))
+    }
+    return submissions.filter((s) => s.lesson_id === effectiveLessonId)
+  }, [submissions, effectiveLessonId, selectedChapterId, visibleLessons])
+
+  const pendingInLesson = useMemo(
+    () =>
+      lessonScopedSubmissions.filter(
+        (s) => s.status === 'pending' || s.status === 'supervisor_checked'
+      ),
+    [lessonScopedSubmissions]
+  )
+
+  const historyInLesson = useMemo(
+    () =>
+      lessonScopedSubmissions
+        .filter((s) => s.status === 'approved' || s.status === 'needs_revision')
+        .slice()
+        .sort(
+          (a, b) =>
+            new Date(b.reviewed_at || b.created_at).getTime() -
+            new Date(a.reviewed_at || a.created_at).getTime()
+        ),
+    [lessonScopedSubmissions]
+  )
+
+  const unrecordedStudents = useMemo(() => {
+    if (effectiveLessonId === 'all') return []
+    const recordedStudentIds = new Set(
+      lessonScopedSubmissions.map((s) => s.student_id)
+    )
+    return students.filter((st) => !recordedStudentIds.has(st.id))
+  }, [effectiveLessonId, lessonScopedSubmissions, students])
+
+  const displayedSubmissions =
+    studentViewTab === 'pending' ? pendingInLesson : historyInLesson
+
+  const activeSubmission = useMemo(() => {
+    if (displayedSubmissions.length === 0) return null
+    return (
+      displayedSubmissions.find((s) => s.id === selectedId) ??
+      displayedSubmissions[0]
+    )
+  }, [displayedSubmissions, selectedId])
+
+  const currentLessonObj = lessons.find((l) => l.id === effectiveLessonId) ?? null
+
+  return (
+    <div className="space-y-6">
+      {canManageAnnouncements && (
+        <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-xs w-fit">
+          <button
+            type="button"
+            onClick={() => setSection('queue')}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-colors ${
+              section === 'queue'
+                ? 'bg-[#0F5132] text-white'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <ClipboardCheck className="w-4 h-4" />
+            مراجعة وتصحيح التلاوات حسب الدرس
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('announcements')}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-colors ${
+              section === 'announcements'
+                ? 'bg-[#0F5132] text-white'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Megaphone className="w-4 h-4" />
+            إدارة الإعلانات والتنويهات
+          </button>
+        </div>
+      )}
+
+      {section === 'announcements' && canManageAnnouncements ? (
+        <AnnouncementsManager
+          currentUser={currentUser}
+          onChanged={onAnnouncementChanged}
+        />
+      ) : (
+        <div className="space-y-6">
+          {/* Chapter & Lesson Selector Header */}
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <BookOpen className="w-5 h-5 text-[#0F5132]" />
+                <div>
+                  <h2 className="font-bold text-base text-[#1E293B]">
+                    اختر الدرس لمتابعة من سجّل ومن لم يسجّل بعد
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    يصلك إشعار تلقائي عند تسجيل أي طالب جديد أو عند التصحيح
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={selectedChapterId}
+                  onChange={(e) => setSelectedChapterId(e.target.value)}
+                  className="px-3 py-2 min-h-[42px] rounded-xl border border-slate-300 bg-[#FAF8F5] text-xs sm:text-sm font-bold text-[#1E293B]"
+                >
+                  <option value="all">كل الأبواب</option>
+                  {chapters.map((ch) => (
+                    <option key={ch.id} value={ch.id}>
+                      باب {ch.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Per-lesson pill bar */}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedLessonId('all')
+                  if (studentViewTab === 'unrecorded') {
+                    setStudentViewTab('pending')
+                  }
+                }}
+                className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold border transition-colors ${
+                  effectiveLessonId === 'all'
+                    ? 'bg-[#0F5132] text-white border-[#0F5132]'
+                    : 'bg-[#FAF8F5] text-slate-700 border-slate-200 hover:border-[#C59B27]'
+                }`}
+              >
+                كل الدروس ({submissions.length})
+              </button>
+
+              {visibleLessons.map((lesson) => {
+                const pendingCount = submissions.filter(
+                  (s) =>
+                    s.lesson_id === lesson.id &&
+                    (s.status === 'pending' || s.status === 'supervisor_checked')
+                ).length
+                const isSelected = effectiveLessonId === lesson.id
+
+                return (
+                  <button
+                    key={lesson.id}
+                    type="button"
+                    onClick={() => setSelectedLessonId(lesson.id)}
+                    className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold border transition-colors ${
+                      isSelected
+                        ? 'bg-[#0F5132] text-white border-[#0F5132]'
+                        : 'bg-[#FAF8F5] text-slate-700 border-slate-200 hover:border-[#C59B27]'
+                    }`}
+                  >
+                    <span>
+                      الدرس {lesson.level_order}: {lesson.title}
+                    </span>
+                    {pendingCount > 0 && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                          isSelected
+                            ? 'bg-[#D4AF37] text-[#1E293B]'
+                            : 'bg-amber-100 text-amber-900'
+                        }`}
+                      >
+                        {pendingCount}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Left Column: Pending / Reviewed / Unrecorded */}
+            <div className="lg:col-span-5 bg-white rounded-3xl border border-slate-200 shadow-xs p-4 sm:p-5 space-y-4 h-fit">
+              <div
+                className={`grid gap-1.5 bg-[#FAF8F5] p-1.5 rounded-2xl border border-slate-200/70 ${
+                  effectiveLessonId === 'all' ? 'grid-cols-2' : 'grid-cols-3'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setStudentViewTab('pending')}
+                  className={`py-2 px-1.5 min-h-[42px] rounded-xl text-xs font-bold transition-colors ${
+                    studentViewTab === 'pending'
+                      ? 'bg-[#0F5132] text-white'
+                      : 'text-slate-600 hover:text-[#0F5132]'
+                  }`}
+                >
+                  بانتظار التصحيح ({pendingInLesson.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStudentViewTab('history')}
+                  className={`py-2 px-1.5 min-h-[42px] rounded-xl text-xs font-bold transition-colors ${
+                    studentViewTab === 'history'
+                      ? 'bg-[#0F5132] text-white'
+                      : 'text-slate-600 hover:text-[#0F5132]'
+                  }`}
+                >
+                  تم تصحيحها ({historyInLesson.length})
+                </button>
+                {effectiveLessonId !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => setStudentViewTab('unrecorded')}
+                    className={`py-2 px-1.5 min-h-[42px] rounded-xl text-xs font-bold transition-colors ${
+                      studentViewTab === 'unrecorded'
+                        ? 'bg-rose-700 text-white'
+                        : 'text-rose-700 hover:bg-rose-50'
+                    }`}
+                  >
+                    لم يسجلوا ({unrecordedStudents.length})
+                  </button>
+                )}
+              </div>
+
+              {isLoading ? (
+                <div className="space-y-3">
+                  {[1, 2, 3].map((n) => (
+                    <div key={n} className="h-20 rounded-2xl bg-slate-100 animate-pulse" />
+                  ))}
+                </div>
+              ) : studentViewTab === 'unrecorded' ? (
+                unrecordedStudents.length === 0 ? (
+                  <div className="text-center py-10 text-sm text-emerald-700 bg-emerald-50/70 rounded-2xl font-bold">
+                    جميع الطلاب المسجلين قد أرسلوا تلاوتهم في هذا الدرس!
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 max-h-[650px] overflow-y-auto pl-1">
+                    {unrecordedStudents.map((st) => (
+                      <div
+                        key={st.id}
+                        className="p-3.5 rounded-2xl border border-rose-200/80 bg-rose-50/40 flex items-center justify-between gap-3"
+                      >
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-2">
+                            <UserX className="w-4 h-4 text-rose-600 shrink-0" />
+                            <p className="font-bold text-sm text-[#1E293B]">
+                              {st.full_name}
+                            </p>
+                          </div>
+                          <p className="text-xs text-slate-600 flex items-center gap-1 pr-6">
+                            <Phone className="w-3 h-3" />
+                            <span dir="ltr">{st.phone}</span>
+                          </p>
+                        </div>
+
+                        <a
+                          href={`https://wa.me/${
+                            st.phone.startsWith('0')
+                              ? `2${st.phone}`
+                              : st.phone
+                          }?text=${encodeURIComponent(
+                            `السلام عليكم ${st.full_name}، تذكير لطيف بتسجيل تلاوة «${
+                              currentLessonObj?.title ?? 'الدرس'
+                            }» على منصة سراج.`
+                          )}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl bg-white border border-emerald-300 text-[#0F5132] text-xs font-bold hover:bg-emerald-50 shrink-0"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          تذكير
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : displayedSubmissions.length === 0 ? (
+                <div className="text-center py-10 text-sm text-slate-500 bg-[#FAF8F5] rounded-2xl">
+                  {studentViewTab === 'pending'
+                    ? 'لا توجد تلاوات منتظرة في هذا القسم حالياً.'
+                    : 'لا توجد تلاوات مصححة في هذا القسم بعد.'}
+                </div>
+              ) : (
+                <div className="space-y-2.5 max-h-[650px] overflow-y-auto pl-1">
+                  {displayedSubmissions.map((sub) => {
+                    const isSelected = activeSubmission?.id === sub.id
+                    const statusMeta = STATUS_META[sub.status]
+
+                    return (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => setSelectedId(sub.id)}
+                        className={`w-full text-right p-3.5 rounded-2xl border transition-all space-y-2 ${
+                          isSelected
+                            ? 'bg-emerald-50/70 border-[#0F5132] shadow-xs'
+                            : 'bg-[#FAF8F5]/60 border-slate-200 hover:border-[#C59B27]'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-bold text-sm text-[#1E293B]">
+                              {sub.student?.full_name || 'طالب'}
+                            </p>
+                            <p className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
+                              <Phone className="w-3 h-3" />
+                              <span dir="ltr">{sub.student?.phone}</span>
+                            </p>
+                          </div>
+
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${statusMeta.badgeClass}`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotColor}`}
+                            />
+                            {statusMeta.label}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between text-xs text-slate-600 pt-1 border-t border-slate-200/60">
+                          <span className="font-semibold truncate max-w-[65%]">
+                            {sub.lesson?.title || 'درس تجويد'}
+                          </span>
+                          <span className="text-[11px] text-slate-500">
+                            {formatArabicDate(sub.created_at)}
+                          </span>
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Right Review Panel */}
+            <div className="lg:col-span-7 bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6">
+              {studentViewTab === 'unrecorded' ? (
+                <div className="text-center py-14 space-y-3">
+                  <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-50 text-rose-700 flex items-center justify-center">
+                    <UserX className="w-7 h-7" />
+                  </div>
+                  <h3 className="font-bold text-base text-[#1E293B]">
+                    قائمة الطلاب الذين لم يسجلوا في{' '}
+                    {currentLessonObj?.title ?? 'هذا الدرس'}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
+                    يظهر على اليمين {unrecordedStudents.length} طالباً لم يرسلوا
+                    تسجيلاً لهذا الدرس بعد، ويمكنك مراسلتهم مباشرة عبر زر التذكير.
+                  </p>
+                </div>
+              ) : !activeSubmission ? (
+                <div className="text-center py-16 text-slate-500 text-sm">
+                  اختر تلاوة من القائمة للبدء في الاستماع والتصحيح.
+                </div>
+              ) : (
+                <SubmissionReviewPanel
+                  key={activeSubmission.id}
+                  submission={activeSubmission}
+                  currentUser={currentUser}
+                  isFullReviewer={isFullReviewer}
+                  onSaved={fetchData}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

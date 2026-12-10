@@ -1,0 +1,105 @@
+export type UserRole = 'student' | 'supervisor' | 'teacher' | 'admin'
+
+export type SubmissionStatus =
+  | 'pending'
+  | 'supervisor_checked'
+  | 'approved'
+  | 'needs_revision'
+
+export type AnnouncementType = 'info' | 'urgent'
+
+export type NotificationType =
+  | 'new_lesson'
+  | 'new_submission'
+  | 'submission_reviewed'
+  | 'password_reset'
+  | 'general'
+
+export interface Profile {
+  id: string
+  full_name: string
+  phone: string
+  role: UserRole
+  is_active: boolean
+  assigned_teacher_id: string | null
+  points: number
+  created_at: string
+}
+
+export interface Chapter {
+  id: string
+  sort_order: number
+  title: string
+  description: string
+  thumbnail_url: string | null
+  created_at: string
+}
+
+export interface ChapterSubscription {
+  id: string
+  user_id: string
+  chapter_id: string
+  created_at: string
+}
+
+export interface Lesson {
+  id: string
+  chapter_id: string | null
+  level_order: number
+  title: string
+  description: string
+  video_url: string | null
+  thumbnail_url: string | null
+  quran_text: string
+  tajweed_rules_summary: string
+  created_at: string
+}
+
+export interface TimestampComment {
+  time: number
+  comment: string
+  author_name: string
+}
+
+export interface Submission {
+  id: string
+  student_id: string
+  lesson_id: string
+  audio_url: string | null
+  duration_seconds: number
+  status: SubmissionStatus
+  reviewed_by: string | null
+  reviewer_role: string | null
+  teacher_audio_url: string | null
+  teacher_notes: string | null
+  timestamp_comments: TimestampComment[]
+  audio_expired: boolean
+  reviewed_at: string | null
+  created_at: string
+  student?: Pick<Profile, 'id' | 'full_name' | 'phone' | 'points'> | null
+  lesson?: Pick<Lesson, 'id' | 'title' | 'level_order' | 'chapter_id'> | null
+  reviewer?: Pick<Profile, 'id' | 'full_name' | 'role'> | null
+}
+
+export interface Announcement {
+  id: string
+  author_id: string
+  title: string
+  message: string
+  type: AnnouncementType
+  is_active: boolean
+  expires_at: string | null
+  created_at: string
+  author?: Pick<Profile, 'id' | 'full_name' | 'role'> | null
+}
+
+export interface AppNotification {
+  id: string
+  recipient_id: string
+  title: string
+  message: string
+  type: NotificationType
+  related_id: string | null
+  is_read: boolean
+  created_at: string
+}

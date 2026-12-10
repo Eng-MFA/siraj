@@ -1,0 +1,884 @@
+-- ============================================================================
+-- منصة سراج (Siraj) لتعليم أحكام التجويد ومراجعة التلاوات
+-- Complete & Idempotent Supabase PostgreSQL Schema (Safe for Fresh & Upgrade Runs)
+-- ============================================================================
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- ============================================================================
+-- 1. PROFILES TABLE (4-Tier Role System)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.profiles (
+  id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  full_name TEXT NOT NULL,
+  phone TEXT NOT NULL UNIQUE,
+  role TEXT NOT NULL DEFAULT 'student'
+    CHECK (role IN ('student', 'supervisor', 'teacher', 'admin')),
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  assigned_teacher_id UUID NULL REFERENCES public.profiles(id) ON DELETE SET NULL,
+  points INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_profiles_role ON public.profiles(role);
+CREATE INDEX IF NOT EXISTS idx_profiles_phone ON public.profiles(phone);
+CREATE INDEX IF NOT EXISTS idx_profiles_assigned_teacher ON public.profiles(assigned_teacher_id);
+
+CREATE OR REPLACE FUNCTION public.current_user_role()
+RETURNS TEXT
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT role FROM public.profiles WHERE id = auth.uid();
+$$;
+
+CREATE OR REPLACE FUNCTION public.current_user_is_active()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT COALESCE((SELECT is_active FROM public.profiles WHERE id = auth.uid()), false);
+$$;
+
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_full_name TEXT;
+  v_phone TEXT;
+  v_role TEXT;
+  v_assigned_teacher UUID;
+BEGIN
+  v_full_name := COALESCE(
+    NULLIF(TRIM(NEW.raw_user_meta_data->>'full_name'), ''),
+    'مستخدم سراج'
+  );
+
+  v_phone := COALESCE(
+    NULLIF(TRIM(NEW.raw_user_meta_data->>'phone'), ''),
+    SPLIT_PART(COALESCE(NEW.email, ''), '@', 1)
+  );
+
+  v_role := COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'role'), ''), 'student');
+  IF v_role NOT IN ('student', 'supervisor', 'teacher', 'admin') THEN
+    v_role := 'student';
+  END IF;
+
+  BEGIN
+    v_assigned_teacher := NULLIF(TRIM(NEW.raw_user_meta_data->>'assigned_teacher_id'), '')::UUID;
+  EXCEPTION WHEN OTHERS THEN
+    v_assigned_teacher := NULL;
+  END;
+
+  INSERT INTO public.profiles (id, full_name, phone, role, assigned_teacher_id)
+  VALUES (NEW.id, v_full_name, v_phone, v_role, v_assigned_teacher)
+  ON CONFLICT (id) DO UPDATE
+    SET full_name = EXCLUDED.full_name,
+        phone = EXCLUDED.phone;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+CREATE TRIGGER on_auth_user_created
+  AFTER INSERT ON auth.users
+  FOR EACH ROW
+  EXECUTE FUNCTION public.handle_new_user();
+
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "profiles_select_authenticated" ON public.profiles;
+CREATE POLICY "profiles_select_authenticated"
+  ON public.profiles FOR SELECT
+  TO authenticated
+  USING (true);
+
+DROP POLICY IF EXISTS "profiles_update_admin" ON public.profiles;
+CREATE POLICY "profiles_update_admin"
+  ON public.profiles FOR UPDATE
+  TO authenticated
+  USING (public.current_user_role() = 'admin')
+  WITH CHECK (public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "profiles_update_self_basic" ON public.profiles;
+CREATE POLICY "profiles_update_self_basic"
+  ON public.profiles FOR UPDATE
+  TO authenticated
+  USING (id = auth.uid())
+  WITH CHECK (
+    id = auth.uid()
+    AND role = (SELECT p.role FROM public.profiles p WHERE p.id = auth.uid())
+    AND is_active = (SELECT p.is_active FROM public.profiles p WHERE p.id = auth.uid())
+    AND points = (SELECT p.points FROM public.profiles p WHERE p.id = auth.uid())
+  );
+
+DROP POLICY IF EXISTS "profiles_update_teacher_points" ON public.profiles;
+CREATE POLICY "profiles_update_teacher_points"
+  ON public.profiles FOR UPDATE
+  TO authenticated
+  USING (
+    public.current_user_role() IN ('teacher', 'admin')
+    AND public.current_user_is_active()
+    AND role = 'student'
+  )
+  WITH CHECK (
+    public.current_user_role() IN ('teacher', 'admin')
+    AND role = 'student'
+  );
+
+-- ============================================================================
+-- 2. CHAPTERS TABLE (الأبواب الدراسية مثل: باب التجويد)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.chapters (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  sort_order INTEGER NOT NULL DEFAULT 1,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  thumbnail_url TEXT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_chapters_sort_order ON public.chapters(sort_order ASC);
+
+ALTER TABLE public.chapters ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "chapters_select_all" ON public.chapters;
+CREATE POLICY "chapters_select_all"
+  ON public.chapters FOR SELECT
+  TO anon, authenticated
+  USING (true);
+
+DROP POLICY IF EXISTS "chapters_admin_insert" ON public.chapters;
+CREATE POLICY "chapters_admin_insert"
+  ON public.chapters FOR INSERT
+  TO authenticated
+  WITH CHECK (public.current_user_role() = 'admin' AND public.current_user_is_active());
+
+DROP POLICY IF EXISTS "chapters_admin_update" ON public.chapters;
+CREATE POLICY "chapters_admin_update"
+  ON public.chapters FOR UPDATE
+  TO authenticated
+  USING (public.current_user_role() = 'admin' AND public.current_user_is_active())
+  WITH CHECK (public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "chapters_admin_delete" ON public.chapters;
+CREATE POLICY "chapters_admin_delete"
+  ON public.chapters FOR DELETE
+  TO authenticated
+  USING (public.current_user_role() = 'admin' AND public.current_user_is_active());
+
+-- ============================================================================
+-- 3. LESSONS TABLE (Linked to Chapters + Thumbnail support)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.lessons (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  chapter_id UUID NULL REFERENCES public.chapters(id) ON DELETE SET NULL,
+  level_order INTEGER NOT NULL DEFAULT 1,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  video_url TEXT NULL,
+  thumbnail_url TEXT NULL,
+  quran_text TEXT NOT NULL,
+  tajweed_rules_summary TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Upgrade existing lessons table if columns were not present yet
+ALTER TABLE public.lessons
+  ADD COLUMN IF NOT EXISTS chapter_id UUID NULL REFERENCES public.chapters(id) ON DELETE SET NULL;
+ALTER TABLE public.lessons
+  ADD COLUMN IF NOT EXISTS thumbnail_url TEXT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_lessons_level_order ON public.lessons(level_order ASC);
+CREATE INDEX IF NOT EXISTS idx_lessons_chapter_id ON public.lessons(chapter_id);
+
+ALTER TABLE public.lessons ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "lessons_select_all" ON public.lessons;
+CREATE POLICY "lessons_select_all"
+  ON public.lessons FOR SELECT
+  TO anon, authenticated
+  USING (true);
+
+DROP POLICY IF EXISTS "lessons_admin_insert" ON public.lessons;
+CREATE POLICY "lessons_admin_insert"
+  ON public.lessons FOR INSERT
+  TO authenticated
+  WITH CHECK (public.current_user_role() = 'admin' AND public.current_user_is_active());
+
+DROP POLICY IF EXISTS "lessons_admin_update" ON public.lessons;
+CREATE POLICY "lessons_admin_update"
+  ON public.lessons FOR UPDATE
+  TO authenticated
+  USING (public.current_user_role() = 'admin' AND public.current_user_is_active())
+  WITH CHECK (public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "lessons_admin_delete" ON public.lessons;
+CREATE POLICY "lessons_admin_delete"
+  ON public.lessons FOR DELETE
+  TO authenticated
+  USING (public.current_user_role() = 'admin' AND public.current_user_is_active());
+
+-- ============================================================================
+-- 4. CHAPTER SUBSCRIPTIONS TABLE (اشتراك الطالب في الأبواب)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.chapter_subscriptions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  chapter_id UUID NOT NULL REFERENCES public.chapters(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(user_id, chapter_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_chapter_subs_user ON public.chapter_subscriptions(user_id);
+CREATE INDEX IF NOT EXISTS idx_chapter_subs_chapter ON public.chapter_subscriptions(chapter_id);
+
+ALTER TABLE public.chapter_subscriptions ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "chapter_subs_select_own" ON public.chapter_subscriptions;
+CREATE POLICY "chapter_subs_select_own"
+  ON public.chapter_subscriptions FOR SELECT
+  TO authenticated
+  USING (user_id = auth.uid() OR public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "chapter_subs_insert_own" ON public.chapter_subscriptions;
+CREATE POLICY "chapter_subs_insert_own"
+  ON public.chapter_subscriptions FOR INSERT
+  TO authenticated
+  WITH CHECK (user_id = auth.uid() AND public.current_user_is_active());
+
+DROP POLICY IF EXISTS "chapter_subs_delete_own" ON public.chapter_subscriptions;
+CREATE POLICY "chapter_subs_delete_own"
+  ON public.chapter_subscriptions FOR DELETE
+  TO authenticated
+  USING (user_id = auth.uid());
+
+-- ============================================================================
+-- 5. SUBMISSIONS TABLE (Includes 15-day audio_expired lifecycle column)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.submissions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  student_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  lesson_id UUID NOT NULL REFERENCES public.lessons(id) ON DELETE CASCADE,
+  audio_url TEXT NULL,
+  duration_seconds INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'supervisor_checked', 'approved', 'needs_revision')),
+  reviewed_by UUID NULL REFERENCES public.profiles(id) ON DELETE SET NULL,
+  reviewer_role TEXT NULL,
+  teacher_audio_url TEXT NULL,
+  teacher_notes TEXT NULL DEFAULT '',
+  timestamp_comments JSONB NOT NULL DEFAULT '[]'::jsonb,
+  audio_expired BOOLEAN NOT NULL DEFAULT false,
+  reviewed_at TIMESTAMPTZ NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_submissions_student ON public.submissions(student_id);
+CREATE INDEX IF NOT EXISTS idx_submissions_lesson ON public.submissions(lesson_id);
+CREATE INDEX IF NOT EXISTS idx_submissions_status_created ON public.submissions(status, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_submissions_cleanup ON public.submissions(status, audio_expired, reviewed_at);
+
+ALTER TABLE public.submissions ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "submissions_select_student_or_staff" ON public.submissions;
+CREATE POLICY "submissions_select_student_or_staff"
+  ON public.submissions FOR SELECT
+  TO authenticated
+  USING (
+    student_id = auth.uid()
+    OR (
+      public.current_user_role() IN ('supervisor', 'teacher', 'admin')
+      AND public.current_user_is_active()
+    )
+  );
+
+DROP POLICY IF EXISTS "submissions_insert_student" ON public.submissions;
+CREATE POLICY "submissions_insert_student"
+  ON public.submissions FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    student_id = auth.uid()
+    AND public.current_user_is_active()
+    AND status = 'pending'
+  );
+
+DROP POLICY IF EXISTS "submissions_update_teacher_admin" ON public.submissions;
+CREATE POLICY "submissions_update_teacher_admin"
+  ON public.submissions FOR UPDATE
+  TO authenticated
+  USING (
+    public.current_user_role() IN ('teacher', 'admin')
+    AND public.current_user_is_active()
+  )
+  WITH CHECK (
+    public.current_user_role() IN ('teacher', 'admin')
+  );
+
+DROP POLICY IF EXISTS "submissions_update_supervisor" ON public.submissions;
+CREATE POLICY "submissions_update_supervisor"
+  ON public.submissions FOR UPDATE
+  TO authenticated
+  USING (
+    public.current_user_role() = 'supervisor'
+    AND public.current_user_is_active()
+  )
+  WITH CHECK (
+    public.current_user_role() = 'supervisor'
+    AND status IN ('pending', 'supervisor_checked', 'needs_revision')
+  );
+
+DROP POLICY IF EXISTS "submissions_delete_admin" ON public.submissions;
+CREATE POLICY "submissions_delete_admin"
+  ON public.submissions FOR DELETE
+  TO authenticated
+  USING (
+    public.current_user_role() = 'admin'
+    AND public.current_user_is_active()
+  );
+
+-- ============================================================================
+-- 6. ANNOUNCEMENTS TABLE (إعلانات وتنويهات المشايخ)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.announcements (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  author_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'urgent' CHECK (type IN ('info', 'urgent')),
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  expires_at TIMESTAMPTZ NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_announcements_active ON public.announcements(is_active, expires_at, created_at DESC);
+
+ALTER TABLE public.announcements ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "announcements_select_authenticated" ON public.announcements;
+CREATE POLICY "announcements_select_authenticated"
+  ON public.announcements FOR SELECT
+  TO authenticated
+  USING (
+    (is_active = true AND (expires_at IS NULL OR expires_at > NOW()))
+    OR public.current_user_role() IN ('teacher', 'admin')
+  );
+
+DROP POLICY IF EXISTS "announcements_insert_staff" ON public.announcements;
+CREATE POLICY "announcements_insert_staff"
+  ON public.announcements FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    public.current_user_role() IN ('teacher', 'admin')
+    AND public.current_user_is_active()
+    AND author_id = auth.uid()
+  );
+
+DROP POLICY IF EXISTS "announcements_update_staff" ON public.announcements;
+CREATE POLICY "announcements_update_staff"
+  ON public.announcements FOR UPDATE
+  TO authenticated
+  USING (
+    public.current_user_role() IN ('teacher', 'admin')
+    AND public.current_user_is_active()
+  )
+  WITH CHECK (
+    public.current_user_role() IN ('teacher', 'admin')
+  );
+
+DROP POLICY IF EXISTS "announcements_delete_staff" ON public.announcements;
+CREATE POLICY "announcements_delete_staff"
+  ON public.announcements FOR DELETE
+  TO authenticated
+  USING (
+    public.current_user_role() IN ('teacher', 'admin')
+    AND public.current_user_is_active()
+  );
+
+-- ============================================================================
+-- 7. NOTIFICATIONS TABLE & AUTOMATIC NOTIFICATION TRIGGERS
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.notifications (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  recipient_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'general'
+    CHECK (type IN ('new_lesson', 'new_submission', 'submission_reviewed', 'password_reset', 'general')),
+  related_id TEXT NULL,
+  is_read BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON public.notifications(recipient_id, is_read, created_at DESC);
+
+ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "notifications_select_own" ON public.notifications;
+CREATE POLICY "notifications_select_own"
+  ON public.notifications FOR SELECT
+  TO authenticated
+  USING (recipient_id = auth.uid());
+
+DROP POLICY IF EXISTS "notifications_update_own" ON public.notifications;
+CREATE POLICY "notifications_update_own"
+  ON public.notifications FOR UPDATE
+  TO authenticated
+  USING (recipient_id = auth.uid())
+  WITH CHECK (recipient_id = auth.uid());
+
+DROP POLICY IF EXISTS "notifications_delete_own" ON public.notifications;
+CREATE POLICY "notifications_delete_own"
+  ON public.notifications FOR DELETE
+  TO authenticated
+  USING (recipient_id = auth.uid());
+
+-- Trigger 1: Notify chapter subscribers when a new lesson is published
+CREATE OR REPLACE FUNCTION public.notify_chapter_subscribers_on_new_lesson()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_chapter_title TEXT;
+BEGIN
+  IF NEW.chapter_id IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT title INTO v_chapter_title FROM public.chapters WHERE id = NEW.chapter_id;
+
+  INSERT INTO public.notifications (recipient_id, title, message, type, related_id)
+  SELECT
+    cs.user_id,
+    'درس جديد في ' || COALESCE(v_chapter_title, 'الباب'),
+    'تمت إضافة «' || NEW.title || '» إلى ' || COALESCE(v_chapter_title, 'الباب') || '. تفضل بالاطلاع والتسجيل.',
+    'new_lesson',
+    NEW.id::TEXT
+  FROM public.chapter_subscriptions cs
+  WHERE cs.chapter_id = NEW.chapter_id;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_notify_new_lesson ON public.lessons;
+CREATE TRIGGER trg_notify_new_lesson
+  AFTER INSERT ON public.lessons
+  FOR EACH ROW
+  EXECUTE FUNCTION public.notify_chapter_subscribers_on_new_lesson();
+
+-- Trigger 2: Notify Sheikhs, Supervisors & Admins when a student records a submission
+CREATE OR REPLACE FUNCTION public.notify_staff_on_new_submission()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_student_name TEXT;
+  v_lesson_title TEXT;
+BEGIN
+  SELECT full_name INTO v_student_name FROM public.profiles WHERE id = NEW.student_id;
+  SELECT title INTO v_lesson_title FROM public.lessons WHERE id = NEW.lesson_id;
+
+  INSERT INTO public.notifications (recipient_id, title, message, type, related_id)
+  SELECT
+    p.id,
+    'تلاوة جديدة بانتظار المراجعة',
+    'سجّل الطالب «' || COALESCE(v_student_name, 'طالب') || '» تلاوته في «' || COALESCE(v_lesson_title, 'الدرس') || '».',
+    'new_submission',
+    NEW.id::TEXT
+  FROM public.profiles p
+  WHERE p.role IN ('teacher', 'supervisor', 'admin')
+    AND p.is_active = true
+    AND p.id <> NEW.student_id;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_notify_new_submission ON public.submissions;
+CREATE TRIGGER trg_notify_new_submission
+  AFTER INSERT ON public.submissions
+  FOR EACH ROW
+  EXECUTE FUNCTION public.notify_staff_on_new_submission();
+
+-- Trigger 3: Notify Student (and Sheikhs when Supervisor reviews) on submission review
+CREATE OR REPLACE FUNCTION public.notify_on_submission_reviewed()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_student_name TEXT;
+  v_reviewer_name TEXT;
+  v_lesson_title TEXT;
+  v_status_text TEXT;
+BEGIN
+  IF NEW.status IS NOT DISTINCT FROM OLD.status AND NEW.reviewed_at IS NOT DISTINCT FROM OLD.reviewed_at THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.status = 'pending' THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT full_name INTO v_student_name FROM public.profiles WHERE id = NEW.student_id;
+  SELECT full_name INTO v_reviewer_name FROM public.profiles WHERE id = NEW.reviewed_by;
+  SELECT title INTO v_lesson_title FROM public.lessons WHERE id = NEW.lesson_id;
+
+  v_status_text := CASE NEW.status
+    WHEN 'approved' THEN 'مقبول - أحسنت (+١٠ نقاط)'
+    WHEN 'needs_revision' THEN 'يحتاج إعادة التلاوة'
+    WHEN 'supervisor_checked' THEN 'تمت المراجعة المبدئية من المشرف'
+    ELSE NEW.status
+  END;
+
+  -- Notify student
+  INSERT INTO public.notifications (recipient_id, title, message, type, related_id)
+  VALUES (
+    NEW.student_id,
+    'تم تصحيح تلاوتك في ' || COALESCE(v_lesson_title, 'الدرس'),
+    'الحالة: ' || v_status_text || ' — بواسطة ' || COALESCE(v_reviewer_name, 'المصحح'),
+    'submission_reviewed',
+    NEW.id::TEXT
+  );
+
+  -- Notify Sheikhs & Admins when a submission is reviewed (especially supervisor_checked or completed)
+  INSERT INTO public.notifications (recipient_id, title, message, type, related_id)
+  SELECT
+    p.id,
+    CASE WHEN NEW.status = 'supervisor_checked'
+      THEN 'تلاوة جاهزة لاعتماد الشيخ'
+      ELSE 'تم تصحيح تلاوة طالب'
+    END,
+    'قام ' || COALESCE(v_reviewer_name, 'المصحح') || ' بتصحيح تلاوة «' || COALESCE(v_student_name, 'طالب') || '» في «' || COALESCE(v_lesson_title, 'الدرس') || '» (' || v_status_text || ').',
+    'submission_reviewed',
+    NEW.id::TEXT
+  FROM public.profiles p
+  WHERE p.role IN ('teacher', 'admin')
+    AND p.is_active = true
+    AND p.id <> COALESCE(NEW.reviewed_by, '00000000-0000-0000-0000-000000000000'::UUID);
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_notify_submission_reviewed ON public.submissions;
+CREATE TRIGGER trg_notify_submission_reviewed
+  AFTER UPDATE ON public.submissions
+  FOR EACH ROW
+  EXECUTE FUNCTION public.notify_on_submission_reviewed();
+
+-- ============================================================================
+-- 8. FORGOT PASSWORD REQUEST & ADMIN PASSWORD RESET RPCs
+-- ============================================================================
+-- Callable by unauthenticated users when clicking "نسيت كلمة المرور"
+CREATE OR REPLACE FUNCTION public.request_password_reset(
+  p_phone TEXT,
+  p_note TEXT DEFAULT ''
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_user RECORD;
+  v_clean_phone TEXT;
+  v_msg TEXT;
+BEGIN
+  v_clean_phone := REGEXP_REPLACE(TRIM(COALESCE(p_phone, '')), '[^0-9]', '', 'g');
+  IF LENGTH(v_clean_phone) < 8 THEN
+    RAISE EXCEPTION 'يرجى إدخال رقم موبايل صحيح';
+  END IF;
+
+  SELECT id, full_name, phone INTO v_user
+  FROM public.profiles
+  WHERE phone = v_clean_phone
+  LIMIT 1;
+
+  IF v_user.id IS NOT NULL THEN
+    v_msg := 'طلب المستخدم «' || v_user.full_name || '» (رقم: ' || v_user.phone || ') إعادة تعيين كلمة المرور.';
+  ELSE
+    v_msg := 'ورد طلب نسيت كلمة المرور للرقم (' || v_clean_phone || ').';
+  END IF;
+
+  IF NULLIF(TRIM(COALESCE(p_note, '')), '') IS NOT NULL THEN
+    v_msg := v_msg || ' ملاحظة: ' || TRIM(p_note);
+  END IF;
+
+  INSERT INTO public.notifications (recipient_id, title, message, type, related_id)
+  SELECT
+    p.id,
+    'طلب استعادة كلمة المرور',
+    v_msg,
+    'password_reset',
+    COALESCE(v_user.id::TEXT, v_clean_phone)
+  FROM public.profiles p
+  WHERE p.role = 'admin'
+    AND p.is_active = true;
+
+  RETURN true;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.request_password_reset(TEXT, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.request_password_reset(TEXT, TEXT) TO anon, authenticated;
+
+-- Callable ONLY by Admin from the Admin Dashboard to reset any member's password
+CREATE OR REPLACE FUNCTION public.admin_reset_user_password(
+  p_target_user_id UUID,
+  p_new_password TEXT
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth, extensions
+AS $$
+DECLARE
+  v_caller_role TEXT;
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'غير مصرح';
+  END IF;
+
+  SELECT role INTO v_caller_role FROM public.profiles WHERE id = auth.uid() AND is_active = true;
+  IF v_caller_role <> 'admin' THEN
+    RAISE EXCEPTION 'هذا الإجراء متاح لمدير المنصة فقط';
+  END IF;
+
+  IF LENGTH(COALESCE(p_new_password, '')) < 6 THEN
+    RAISE EXCEPTION 'كلمة المرور يجب أن لا تقل عن 6 أحرف أو أرقام';
+  END IF;
+
+  UPDATE auth.users
+  SET encrypted_password = crypt(p_new_password, gen_salt('bf')),
+      updated_at = NOW()
+  WHERE id = p_target_user_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'لم يتم العثور على حساب المستخدم في نظام المصادقة';
+  END IF;
+
+  -- Mark password reset alerts for this user as read
+  UPDATE public.notifications
+  SET is_read = true
+  WHERE type = 'password_reset'
+    AND related_id = p_target_user_id::TEXT;
+
+  RETURN true;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_reset_user_password(UUID, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_reset_user_password(UUID, TEXT) TO authenticated;
+
+-- ============================================================================
+-- 9. SUPABASE STORAGE BUCKET ('recitations') & POLICIES
+-- ============================================================================
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'recitations',
+  'recitations',
+  false,
+  10485760,
+  ARRAY['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav']
+)
+ON CONFLICT (id) DO UPDATE
+  SET file_size_limit = EXCLUDED.file_size_limit,
+      allowed_mime_types = EXCLUDED.allowed_mime_types;
+
+DROP POLICY IF EXISTS "recitations_insert_authenticated" ON storage.objects;
+CREATE POLICY "recitations_insert_authenticated"
+  ON storage.objects FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    bucket_id = 'recitations'
+    AND public.current_user_is_active()
+  );
+
+DROP POLICY IF EXISTS "recitations_select_owner_or_staff" ON storage.objects;
+CREATE POLICY "recitations_select_owner_or_staff"
+  ON storage.objects FOR SELECT
+  TO authenticated
+  USING (
+    bucket_id = 'recitations'
+    AND (
+      owner = auth.uid()
+      OR public.current_user_role() IN ('supervisor', 'teacher', 'admin')
+      OR EXISTS (
+        SELECT 1
+        FROM public.submissions s
+        WHERE s.student_id = auth.uid()
+          AND (
+            s.audio_url = storage.objects.name
+            OR s.teacher_audio_url = storage.objects.name
+          )
+      )
+    )
+  );
+
+DROP POLICY IF EXISTS "recitations_delete_admin" ON storage.objects;
+CREATE POLICY "recitations_delete_admin"
+  ON storage.objects FOR DELETE
+  TO authenticated
+  USING (
+    bucket_id = 'recitations'
+    AND public.current_user_role() = 'admin'
+  );
+
+-- ============================================================================
+-- 10. AUTOMATED 15-DAY AUDIO LIFECYCLE CLEANUP
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.cleanup_expired_audio()
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, storage
+AS $$
+DECLARE
+  v_caller_role TEXT;
+  v_cleaned_count INTEGER := 0;
+  v_object_paths TEXT[];
+BEGIN
+  IF auth.uid() IS NOT NULL THEN
+    SELECT role INTO v_caller_role FROM public.profiles WHERE id = auth.uid();
+    IF v_caller_role NOT IN ('teacher', 'admin') THEN
+      RAISE EXCEPTION 'Unauthorized: only teacher or admin can trigger cleanup';
+    END IF;
+  END IF;
+
+  WITH target_rows AS (
+    SELECT id, audio_url, teacher_audio_url
+    FROM public.submissions
+    WHERE status IN ('approved', 'needs_revision')
+      AND audio_expired = false
+      AND reviewed_at IS NOT NULL
+      AND reviewed_at < NOW() - INTERVAL '15 days'
+  ),
+  paths AS (
+    SELECT regexp_replace(audio_url, '^.*/recitations/', '') AS obj_name
+    FROM target_rows
+    WHERE audio_url IS NOT NULL AND audio_url <> ''
+    UNION
+    SELECT regexp_replace(teacher_audio_url, '^.*/recitations/', '') AS obj_name
+    FROM target_rows
+    WHERE teacher_audio_url IS NOT NULL AND teacher_audio_url <> ''
+  )
+  SELECT ARRAY_AGG(obj_name) INTO v_object_paths FROM paths;
+
+  IF v_object_paths IS NOT NULL AND array_length(v_object_paths, 1) > 0 THEN
+    DELETE FROM storage.objects
+    WHERE bucket_id = 'recitations'
+      AND name = ANY(v_object_paths);
+  END IF;
+
+  UPDATE public.submissions
+  SET audio_url = NULL,
+      teacher_audio_url = NULL,
+      audio_expired = true
+  WHERE status IN ('approved', 'needs_revision')
+    AND audio_expired = false
+    AND reviewed_at IS NOT NULL
+    AND reviewed_at < NOW() - INTERVAL '15 days';
+
+  GET DIAGNOSTICS v_cleaned_count = ROW_COUNT;
+  RETURN v_cleaned_count;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.cleanup_expired_audio() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.cleanup_expired_audio() TO authenticated;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'pg_cron') THEN
+    CREATE EXTENSION IF NOT EXISTS pg_cron;
+    IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'schedule' AND pronamespace = 'cron'::regnamespace) THEN
+      PERFORM cron.unschedule('purge-old-recitations')
+      WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'purge-old-recitations');
+
+      PERFORM cron.schedule(
+        'purge-old-recitations',
+        '0 3 * * *',
+        'SELECT public.cleanup_expired_audio();'
+      );
+    END IF;
+  END IF;
+EXCEPTION WHEN OTHERS THEN
+  RAISE NOTICE 'pg_cron scheduling skipped: %. Fallback RPC cleanup remains active.', SQLERRM;
+END;
+$$;
+
+-- ============================================================================
+-- 11. SEED DEFAULT CHAPTER ("التجويد") & 3 AUTHENTIC LESSONS (Idempotent)
+-- ============================================================================
+INSERT INTO public.chapters (sort_order, title, description)
+SELECT 1, 'التجويد', 'الأحكام الأساسية لتلاوة القرآن الكريم: النون الساكنة والتنوين والميم الساكنة والقلقلة.'
+WHERE NOT EXISTS (SELECT 1 FROM public.chapters);
+
+DO $$
+DECLARE
+  v_tajweed_chapter_id UUID;
+BEGIN
+  SELECT id INTO v_tajweed_chapter_id
+  FROM public.chapters
+  ORDER BY sort_order ASC, created_at ASC
+  LIMIT 1;
+
+  IF NOT EXISTS (SELECT 1 FROM public.lessons LIMIT 1) THEN
+    INSERT INTO public.lessons (chapter_id, level_order, title, description, video_url, quran_text, tajweed_rules_summary)
+    VALUES
+      (
+        v_tajweed_chapter_id,
+        1,
+        'الدرس الأول: الإظهار الحلقي والإدغام للنون الساكنة والتنوين',
+        'تعلّم كيفية النطق الصحيح بالنون الساكنة والتنوين عند التقائهما بحروف الحلق الستة أو حروف الإدغام المجموعة في كلمة (يرملون).',
+        'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
+        E'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ\nإِذَا زُلْزِلَتِ الْأَرْضُ زِلْزَالَهَا ﴿١﴾ وَأَخْرَجَتِ الْأَرْضُ أَثْقَالَهَا ﴿٢﴾ وَقَالَ الْإِنسَانُ مَا لَهَا ﴿٣﴾ يَوْمَئِذٍ تُحَدِّثُ أَخْبَارَهَا ﴿٤﴾ بِأَنَّ رَبَّكَ أَوْحَىٰ لَهَا ﴿٥﴾ يَوْمَئِذٍ يَصْدُرُ النَّاسُ أَشْتَاتًا لِّيُرَوْا أَعْمَالَهُمْ ﴿٦﴾ فَمَن يَعْمَلْ مِثْقَالَ ذَرَّةٍ خَيْرًا يَرَهُ ﴿٧﴾ وَمَن يَعْمَلْ مِثْقَالَ ذَرَّةٍ شَرًّا يَرَهُ ﴿٨﴾',
+        E'• الإظهار الحلقي: إخراج النون الساكنة أو التنوين من مخرجها بدون غنة زائدة إذا أتى بعدها أحد حروف الحلق (ء هـ ع ح غ خ)، مثل: (ذَرَّةٍ خَيْرًا).\n• الإدغام بغنة: إدخال النون الساكنة أو التنوين في أحد حروف (ينمو) مع غنة بمقدار حركتين، مثل: (فَمَن يَعْمَلْ) و(خَيْرًا يَرَهُ).\n• الإدغام بغير غنة: عند حرفي (اللام والراء)، مثل: (أَشْتَاتًا لِّيُرَوْا).'
+      ),
+      (
+        v_tajweed_chapter_id,
+        2,
+        'الدرس الثاني: الإقلاب والإخفاء الحقيقي',
+        'إتقان قلب النون الساكنة أو التنوين ميماً مخفاة بغنة عند الباء، ومراعاة الإخفاء الحقيقي عند باقي حروف الهجاء الخمسة عشر.',
+        'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
+        E'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ\nهَلْ أَتَاكَ حَدِيثُ الْغَاشِيَةِ ﴿١﴾ وُجُوهٌ يَوْمَئِذٍ خَاشِعَةٌ ﴿٢﴾ عَامِلَةٌ نَّاصِبَةٌ ﴿٣﴾ تَصْلَىٰ نَارًا حَامِيَةً ﴿٤﴾ تُسْقَىٰ مِنْ عَيْنٍ آنِيَةٍ ﴿٥﴾ لَّيْسَ لَهُمْ طَعَامٌ إِلَّا مِن ضَرِيعٍ ﴿٦﴾ لَّا يُسْمِنُ وَلَا يُغْنِي مِن جُوعٍ ﴿٧﴾',
+        E'• الإقلاب: قلب النون الساكنة أو التنوين ميماً مخفاة مع غنة حركتين إذا جاء بعدها حرف الباء (ب)، مع تلامس لطيف للشفتين دون كزّ.\n• الإخفاء الحقيقي: حالة وسط بين الإظهار والإدغام مع بقاء الغنة بمقدار حركتين عند ١٥ حرفاً، مثل: (مِن ضَرِيعٍ) بغنة مفخمة، و(مِن جُوعٍ) بغنة مرققة.\n• انتبه لتفخيم غنة الإخفاء إذا تبعها حرف استعلاء مثل (ض، ص، ط، ظ، ق).'
+      ),
+      (
+        v_tajweed_chapter_id,
+        3,
+        'الدرس الثالث: أحكام الميم الساكنة والقلقلة',
+        'ضبط الإخفاء الشفوي والإدغام الشفوي والإظهار الشفوي للميم الساكنة، مع تطبيق مراتب القلقلة في حروف (قطب جد).',
+        'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
+        E'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ\nأَلَمْ تَرَ كَيْفَ فَعَلَ رَبُّكَ بِأَصْحَابِ الْفِيلِ ﴿١﴾ أَلَمْ يَجْعَلْ كَيْدَهُمْ فِي تَضْلِيلٍ ﴿٢﴾ وَأَرْسَلَ عَلَيْهِمْ طَيْرًا أَبَابِيلَ ﴿٣﴾ تَرْمِيهِم بِحِجَارَةٍ مِّن سِجِّيلٍ ﴿٤﴾ فَجَعَلَهُمْ كَعَصْفٍ مَّأْكُولٍ ﴿٥﴾',
+        E'• الإخفاء الشفوي: إخفاء الميم الساكنة بغنة حركتين إذا أتى بعدها حرف الباء، مثل: (تَرْمِيهِم بِحِجَارَةٍ).\n• الإظهار الشفوي: إظهار الميم الساكنة عند باقي الحروف غير (ب، م)، ويكون أشد إظهاراً عند الفاء والواو، مثل: (كَيْدَهُمْ فِي).\n• القلقلة: اضطراب المخرج عند النطق بأحد حروف (ق ط ب ج د) حال سكونها، مثل: (يَجْعَلْ) قلقلة صغرى.'
+      );
+  ELSE
+    -- Attach any existing lessons without a chapter to the default Tajweed chapter
+    UPDATE public.lessons
+    SET chapter_id = v_tajweed_chapter_id
+    WHERE chapter_id IS NULL;
+  END IF;
+END;
+$$;
+
+-- ============================================================================
+-- 12. SEED ADMIN INSTRUCTIONS (Run AFTER registering your first account)
+-- ============================================================================
+-- استبدل رقم الموبايل برقمك المسجل لترقية حسابك إلى مدير المنصة (Admin) بسطر واحد:
+-- UPDATE public.profiles SET role = 'admin' WHERE phone = '01012345678';

@@ -1,0 +1,98 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+
+const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() ?? ''
+const supabaseAnonKey =
+  (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() ?? ''
+
+export const isSupabaseConfigured =
+  Boolean(supabaseUrl) &&
+  Boolean(supabaseAnonKey) &&
+  !supabaseUrl.includes('your-project-id') &&
+  !supabaseAnonKey.includes('your-supabase-anon-key')
+
+export const supabase: SupabaseClient | null = isSupabaseConfigured
+  ? createClient(supabaseUrl, supabaseAnonKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
+      },
+    })
+  : null
+
+/**
+ * Secondary non-persisted Supabase client used by Admin to create Sheikh/Supervisor accounts
+ * without replacing or logging out the Admin's active browser session.
+ */
+export function createEphemeralSupabaseClient(): SupabaseClient {
+  if (!isSupabaseConfigured) {
+    throw new Error('إعدادات Supabase غير مكتملة في ملف .env')
+  }
+  return createClient(supabaseUrl, supabaseAnonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  })
+}
+
+export function getExtensionFromMime(mimeType: string): string {
+  if (mimeType.includes('mp4') || mimeType.includes('m4a')) return 'm4a'
+  if (mimeType.includes('ogg')) return 'ogg'
+  if (mimeType.includes('wav')) return 'wav'
+  return 'webm'
+}
+
+/**
+ * Uploads an audio Blob to the private 'recitations' bucket and returns its storage path.
+ */
+export async function uploadAudioBlob(
+  blob: Blob,
+  folder: string,
+  userId: string
+): Promise<string> {
+  if (!supabase) {
+    throw new Error('عميل Supabase غير مهيأ')
+  }
+  const ext = getExtensionFromMime(blob.type)
+  const uniqueName = `${folder}/${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
+
+  const { error } = await supabase.storage.from('recitations').upload(uniqueName, blob, {
+    contentType: blob.type || 'audio/webm',
+    cacheControl: '3600',
+    upsert: false,
+  })
+
+  if (error) {
+    throw new Error(`فشل رفع الملف الصوتي: ${error.message}`)
+  }
+
+  return uniqueName
+}
+
+/**
+ * Resolves a stored audio path (or legacy URL) into a playable signed URL.
+ */
+export async function resolveAudioUrl(pathOrUrl: string | null): Promise<string | null> {
+  if (!pathOrUrl) return null
+  if (
+    pathOrUrl.startsWith('http://') ||
+    pathOrUrl.startsWith('https://') ||
+    pathOrUrl.startsWith('blob:')
+  ) {
+    return pathOrUrl
+  }
+  if (!supabase) return null
+
+  const cleanPath = pathOrUrl.replace(/^\/+/, '')
+  const { data, error } = await supabase.storage
+    .from('recitations')
+    .createSignedUrl(cleanPath, 3600)
+
+  if (error || !data?.signedUrl) {
+    const { data: pub } = supabase.storage.from('recitations').getPublicUrl(cleanPath)
+    return pub?.publicUrl ?? null
+  }
+  return data.signedUrl
+}
