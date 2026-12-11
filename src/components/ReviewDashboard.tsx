@@ -31,6 +31,7 @@ import {
   STATUS_META,
 } from '../utils/formatters'
 import { AnnouncementsManager } from './AnnouncementsManager'
+import { CurriculumManager } from './CurriculumManager'
 import { useToast } from './ToastProvider'
 import { VoiceRecorder } from './VoiceRecorder'
 import { WaveformPlayer } from './WaveformPlayer'
@@ -41,6 +42,8 @@ interface ReviewDashboardProps {
   lessons: Lesson[]
   focusedSubmissionId?: string | null
   onClearFocusedSubmission?: () => void
+  onChaptersUpdated: () => Promise<void>
+  onLessonsUpdated: () => Promise<void>
   onAnnouncementChanged: () => void
 }
 
@@ -334,10 +337,14 @@ export function ReviewDashboard({
   lessons,
   focusedSubmissionId,
   onClearFocusedSubmission,
+  onChaptersUpdated,
+  onLessonsUpdated,
   onAnnouncementChanged,
 }: ReviewDashboardProps) {
   const { showToast } = useToast()
-  const [section, setSection] = useState<'queue' | 'announcements'>('queue')
+  const [section, setSection] = useState<'queue' | 'curriculum' | 'announcements'>(
+    'queue'
+  )
   const [selectedChapterId, setSelectedChapterId] = useState<string>('all')
   const [selectedLessonId, setSelectedLessonId] = useState<string>(
     () => lessons[0]?.id ?? 'all'
@@ -351,18 +358,27 @@ export function ReviewDashboard({
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
   const cleanupTriggeredRef = useRef(false)
-  const canManageAnnouncements =
+  const canManageCurriculumAndAnnouncements =
     currentUser.role === 'teacher' || currentUser.role === 'admin'
+  // Both Sheikh, Admin, and Assistant Sheikh (supervisor) can approve directly;
+  // notifications keep the Sheikh informed of every review.
   const isFullReviewer =
-    currentUser.role === 'teacher' || currentUser.role === 'admin'
+    currentUser.role === 'supervisor' ||
+    currentUser.role === 'teacher' ||
+    currentUser.role === 'admin'
 
   useEffect(() => {
-    if (cleanupTriggeredRef.current || !supabase || !canManageAnnouncements) return
+    if (
+      cleanupTriggeredRef.current ||
+      !supabase ||
+      !canManageCurriculumAndAnnouncements
+    )
+      return
     cleanupTriggeredRef.current = true
     void supabase.rpc('cleanup_expired_audio').then(() => {
       // Silent background lifecycle cleanup
     })
-  }, [canManageAnnouncements])
+  }, [canManageCurriculumAndAnnouncements])
 
   const fetchData = useCallback(async () => {
     if (!supabase) return
@@ -483,7 +499,7 @@ export function ReviewDashboard({
 
   return (
     <div className="space-y-6">
-      {canManageAnnouncements && (
+      {canManageCurriculumAndAnnouncements && (
         <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-xs w-fit">
           <button
             type="button"
@@ -496,6 +512,18 @@ export function ReviewDashboard({
           >
             <ClipboardCheck className="w-4 h-4" />
             مراجعة وتصحيح التلاوات حسب الدرس
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('curriculum')}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-colors ${
+              section === 'curriculum'
+                ? 'bg-[#0F5132] text-white'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <BookOpen className="w-4 h-4" />
+            إدارة الأبواب والدروس
           </button>
           <button
             type="button"
@@ -512,10 +540,17 @@ export function ReviewDashboard({
         </div>
       )}
 
-      {section === 'announcements' && canManageAnnouncements ? (
+      {section === 'announcements' && canManageCurriculumAndAnnouncements ? (
         <AnnouncementsManager
           currentUser={currentUser}
           onChanged={onAnnouncementChanged}
+        />
+      ) : section === 'curriculum' && canManageCurriculumAndAnnouncements ? (
+        <CurriculumManager
+          chapters={chapters}
+          lessons={lessons}
+          onChaptersUpdated={onChaptersUpdated}
+          onLessonsUpdated={onLessonsUpdated}
         />
       ) : (
         <div className="space-y-6">

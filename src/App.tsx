@@ -517,6 +517,8 @@ function SirajPlatform() {
                 lessons={lessons}
                 focusedSubmissionId={focusedSubmissionId}
                 onClearFocusedSubmission={() => setFocusedSubmissionId(null)}
+                onChaptersUpdated={fetchChapters}
+                onLessonsUpdated={fetchLessons}
                 onAnnouncementChanged={() =>
                   setAnnouncementRefreshKey((k) => k + 1)
                 }

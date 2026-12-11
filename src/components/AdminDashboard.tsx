@@ -11,14 +11,14 @@ import {
   BookOpen,
   Check,
   Copy,
-  Edit3,
+  Database,
   KeyRound,
   Layers,
   Loader2,
   Megaphone,
-  Plus,
   Search,
   Shield,
+  Sparkles,
   Trash2,
   UserPlus,
   Users,
@@ -30,11 +30,18 @@ import type {
   Chapter,
   Lesson,
   Profile,
+  Submission,
   UserRole,
 } from '../types/database'
-import { formatArabicDate, ROLE_META } from '../utils/formatters'
+import {
+  formatArabicDate,
+  formatDuration,
+  ROLE_META,
+  STATUS_META,
+} from '../utils/formatters'
 import { phoneToSirajEmail, validateArabPhone } from '../utils/phoneAuth'
 import { AnnouncementsManager } from './AnnouncementsManager'
+import { CurriculumManager } from './CurriculumManager'
 import { useToast } from './ToastProvider'
 
 interface AdminDashboardProps {
@@ -65,7 +72,7 @@ export function AdminDashboard({
 }: AdminDashboardProps) {
   const { showToast } = useToast()
   const [tab, setTab] = useState<
-    'staff' | 'users' | 'chapters' | 'lessons' | 'announcements'
+    'staff' | 'users' | 'chapters' | 'lessons' | 'data' | 'announcements'
   >(initialTab)
 
   useEffect(() => {
@@ -89,35 +96,24 @@ export function AdminDashboard({
   const [isLoadingUsers, setIsLoadingUsers] = useState(true)
   const [userSearch, setUserSearch] = useState('')
 
-  // Password reset modal state
+  // Password reset & user deletion modal state
   const [resetTargetUser, setResetTargetUser] = useState<Profile | null>(null)
   const [newPasswordInput, setNewPasswordInput] = useState('')
   const [isResettingPassword, setIsResettingPassword] = useState(false)
+  const [deleteTargetUser, setDeleteTargetUser] = useState<Profile | null>(null)
+  const [isDeletingUser, setIsDeletingUser] = useState(false)
   const [lastResetResult, setLastResetResult] = useState<{
     fullName: string
     phone: string
     password: string
   } | null>(null)
 
-  // Chapters management
-  const [editingChapterId, setEditingChapterId] = useState<string | null>(null)
-  const [chapterOrder, setChapterOrder] = useState(chapters.length + 1)
-  const [chapterTitle, setChapterTitle] = useState('')
-  const [chapterDesc, setChapterDesc] = useState('')
-  const [chapterThumb, setChapterThumb] = useState('')
-  const [isSavingChapter, setIsSavingChapter] = useState(false)
-
-  // Lessons management
-  const [editingLessonId, setEditingLessonId] = useState<string | null>(null)
-  const [lessonChapterId, setLessonChapterId] = useState(chapters[0]?.id ?? '')
-  const [lessonOrder, setLessonOrder] = useState(lessons.length + 1)
-  const [lessonTitle, setLessonTitle] = useState('')
-  const [lessonDesc, setLessonDesc] = useState('')
-  const [lessonVideo, setLessonVideo] = useState('')
-  const [lessonThumb, setLessonThumb] = useState('')
-  const [lessonQuran, setLessonQuran] = useState('')
-  const [lessonRules, setLessonRules] = useState('')
-  const [isSavingLesson, setIsSavingLesson] = useState(false)
+  // Submissions / Data management state
+  const [allSubmissions, setAllSubmissions] = useState<Submission[]>([])
+  const [isLoadingData, setIsLoadingData] = useState(false)
+  const [dataSearch, setDataSearch] = useState('')
+  const [deletingSubId, setDeletingSubId] = useState<string | null>(null)
+  const [isCleaningOldAudio, setIsCleaningOldAudio] = useState(false)
 
   const cleanupTriggeredRef = useRef(false)
 
@@ -158,6 +154,39 @@ export function AdminDashboard({
   useEffect(() => {
     void fetchUsersAndAlerts()
   }, [fetchUsersAndAlerts])
+
+  const fetchAllSubmissions = useCallback(async () => {
+    if (!supabase) return
+    setIsLoadingData(true)
+    const { data, error } = await supabase
+      .from('submissions')
+      .select(
+        '*, student:profiles!student_id(id, full_name, phone, points), lesson:lessons!lesson_id(id, title, level_order, chapter_id)'
+      )
+      .order('created_at', { ascending: false })
+
+    if (!error && data) {
+      setAllSubmissions(data as unknown as Submission[])
+    }
+    setIsLoadingData(false)
+  }, [])
+
+  useEffect(() => {
+    if (tab === 'data') {
+      void fetchAllSubmissions()
+    }
+  }, [tab, fetchAllSubmissions])
+
+  const filteredSubmissions = useMemo(() => {
+    const q = dataSearch.trim().toLowerCase()
+    if (!q) return allSubmissions
+    return allSubmissions.filter(
+      (s) =>
+        (s.student?.full_name ?? '').toLowerCase().includes(q) ||
+        (s.student?.phone ?? '').toLowerCase().includes(q) ||
+        (s.lesson?.title ?? '').toLowerCase().includes(q)
+    )
+  }, [allSubmissions, dataSearch])
 
   const teachers = useMemo(
     () => users.filter((u) => u.role === 'teacher' || u.role === 'admin'),
@@ -356,164 +385,60 @@ export function AdminDashboard({
     showToast('تم نسخ كلمة المرور الجديدة لإرسالها عبر واتساب', 'success')
   }
 
-  // Chapters CRUD
-  const resetChapterForm = () => {
-    setEditingChapterId(null)
-    setChapterOrder(chapters.length + 1)
-    setChapterTitle('')
-    setChapterDesc('')
-    setChapterThumb('')
-  }
-
-  const startEditChapter = (ch: Chapter) => {
-    setEditingChapterId(ch.id)
-    setChapterOrder(ch.sort_order)
-    setChapterTitle(ch.title)
-    setChapterDesc(ch.description)
-    setChapterThumb(ch.thumbnail_url ?? '')
-  }
-
-  const handleSaveChapter = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!supabase) return
-    if (!chapterTitle.trim()) {
-      showToast('يرجى إدخال اسم الباب', 'warning')
-      return
-    }
-
-    setIsSavingChapter(true)
+  const handleConfirmDeleteUser = async () => {
+    if (!supabase || !deleteTargetUser) return
+    setIsDeletingUser(true)
     try {
-      const payload = {
-        sort_order: Number(chapterOrder) || 1,
-        title: chapterTitle.trim(),
-        description: chapterDesc.trim(),
-        thumbnail_url: chapterThumb.trim() || null,
+      const { error } = await supabase.rpc('admin_delete_user', {
+        p_target_user_id: deleteTargetUser.id,
+      })
+      if (error) {
+        showToast(`تعذر حذف الحساب: ${error.message}`, 'error')
+        return
       }
-
-      if (editingChapterId) {
-        const { error } = await supabase
-          .from('chapters')
-          .update(payload)
-          .eq('id', editingChapterId)
-        if (error) {
-          showToast(`تعذر تعديل الباب: ${error.message}`, 'error')
-          return
-        }
-        showToast('تم تحديث الباب بنجاح', 'success')
-      } else {
-        const { error } = await supabase.from('chapters').insert(payload)
-        if (error) {
-          showToast(`تعذر إضافة الباب: ${error.message}`, 'error')
-          return
-        }
-        showToast('تمت إضافة الباب الجديد بنجاح', 'success')
-      }
-
-      resetChapterForm()
-      await onChaptersUpdated()
+      showToast(`تم حذف حساب «${deleteTargetUser.full_name}» وجميع بياناته`, 'info')
+      setDeleteTargetUser(null)
+      await fetchUsersAndAlerts()
     } finally {
-      setIsSavingChapter(false)
+      setIsDeletingUser(false)
     }
   }
 
-  const handleDeleteChapter = async (chapterId: string) => {
+  const handleDeleteSubmission = async (submissionId: string) => {
     if (!supabase) return
-    const { error } = await supabase.from('chapters').delete().eq('id', chapterId)
-    if (error) {
-      showToast(`تعذر حذف الباب: ${error.message}`, 'error')
-      return
-    }
-    showToast('تم حذف الباب', 'info')
-    if (editingChapterId === chapterId) resetChapterForm()
-    await onChaptersUpdated()
-    await onLessonsUpdated()
-  }
-
-  // Lessons CRUD
-  const resetLessonForm = () => {
-    setEditingLessonId(null)
-    setLessonChapterId(chapters[0]?.id ?? '')
-    setLessonOrder(lessons.length + 1)
-    setLessonTitle('')
-    setLessonDesc('')
-    setLessonVideo('')
-    setLessonThumb('')
-    setLessonQuran('')
-    setLessonRules('')
-  }
-
-  const startEditLesson = (lesson: Lesson) => {
-    setEditingLessonId(lesson.id)
-    setLessonChapterId(lesson.chapter_id ?? chapters[0]?.id ?? '')
-    setLessonOrder(lesson.level_order)
-    setLessonTitle(lesson.title)
-    setLessonDesc(lesson.description)
-    setLessonVideo(lesson.video_url ?? '')
-    setLessonThumb(lesson.thumbnail_url ?? '')
-    setLessonQuran(lesson.quran_text)
-    setLessonRules(lesson.tajweed_rules_summary)
-  }
-
-  const handleSaveLesson = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!supabase) return
-    if (!lessonTitle.trim() || !lessonQuran.trim()) {
-      showToast('يرجى إدخال عنوان الدرس والآيات القرآنية', 'warning')
-      return
-    }
-
-    setIsSavingLesson(true)
+    setDeletingSubId(submissionId)
     try {
-      const payload = {
-        chapter_id: lessonChapterId || null,
-        level_order: Number(lessonOrder) || 1,
-        title: lessonTitle.trim(),
-        description: lessonDesc.trim(),
-        video_url: lessonVideo.trim() || null,
-        thumbnail_url: lessonThumb.trim() || null,
-        quran_text: lessonQuran.trim(),
-        tajweed_rules_summary: lessonRules.trim(),
+      const { error } = await supabase.rpc('admin_delete_submission', {
+        p_submission_id: submissionId,
+      })
+      if (error) {
+        showToast(`تعذر حذف التسجيل: ${error.message}`, 'error')
+        return
       }
-
-      if (editingLessonId) {
-        const { error } = await supabase
-          .from('lessons')
-          .update(payload)
-          .eq('id', editingLessonId)
-        if (error) {
-          showToast(`تعذر تعديل الدرس: ${error.message}`, 'error')
-          return
-        }
-        showToast('تم تحديث الدرس بنجاح', 'success')
-      } else {
-        const { error } = await supabase.from('lessons').insert(payload)
-        if (error) {
-          showToast(`تعذر إضافة الدرس: ${error.message}`, 'error')
-          return
-        }
-        showToast(
-          'تمت إضافة الدرس الجديد وإرسال إشعار لجميع المشتركين في الباب',
-          'success'
-        )
-      }
-
-      resetLessonForm()
-      await onLessonsUpdated()
+      showToast('تم حذف التسجيل الصوتي وسجله نهائياً', 'info')
+      await fetchAllSubmissions()
     } finally {
-      setIsSavingLesson(false)
+      setDeletingSubId(null)
     }
   }
 
-  const handleDeleteLesson = async (lessonId: string) => {
+  const handleRunCleanupNow = async () => {
     if (!supabase) return
-    const { error } = await supabase.from('lessons').delete().eq('id', lessonId)
-    if (error) {
-      showToast(`تعذر حذف الدرس: ${error.message}`, 'error')
-      return
+    setIsCleaningOldAudio(true)
+    try {
+      const { data, error } = await supabase.rpc('cleanup_expired_audio')
+      if (error) {
+        showToast(`تعذر تشغيل التنظيف: ${error.message}`, 'error')
+        return
+      }
+      showToast(
+        `تم فحص وتنظيف التسجيلات المنتهية (+١٥ يوماً): ${Number(data ?? 0)} سجل`,
+        'success'
+      )
+      await fetchAllSubmissions()
+    } finally {
+      setIsCleaningOldAudio(false)
     }
-    showToast('تم حذف الدرس', 'info')
-    if (editingLessonId === lessonId) resetLessonForm()
-    await onLessonsUpdated()
   }
 
   return (
@@ -575,6 +500,19 @@ export function AdminDashboard({
         >
           <BookOpen className="w-4 h-4" />
           إدارة الدروس ({lessons.length})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('data')}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-xs sm:text-sm font-bold transition-colors ${
+            tab === 'data'
+              ? 'bg-[#0F5132] text-white'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Database className="w-4 h-4" />
+          التسجيلات والبيانات
         </button>
 
         <button
@@ -774,7 +712,6 @@ export function AdminDashboard({
       {/* 2. Users, Permissions & Password Reset */}
       {tab === 'users' && (
         <div className="space-y-5">
-          {/* Unread Forgot-Password Alerts */}
           {resetAlerts.length > 0 && (
             <div className="bg-amber-50 border-2 border-[#C59B27] rounded-3xl p-4 sm:p-5 space-y-3">
               <div className="flex items-center gap-2 text-amber-950 font-bold text-sm sm:text-base">
@@ -821,7 +758,6 @@ export function AdminDashboard({
             </div>
           )}
 
-          {/* Last Password Reset Copy Banner */}
           {lastResetResult && (
             <div className="bg-emerald-50 border border-emerald-300 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div className="text-xs sm:text-sm text-[#0F5132]">
@@ -883,6 +819,7 @@ export function AdminDashboard({
                       <th className="py-3 px-3 font-bold">الشيخ المرتبط</th>
                       <th className="py-3 px-3 font-bold">كلمة السر</th>
                       <th className="py-3 px-3 font-bold">الحالة</th>
+                      <th className="py-3 px-3 font-bold">حذف</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-sm">
@@ -959,6 +896,18 @@ export function AdminDashboard({
                             {u.is_active ? 'نشط (إيقاف)' : 'موقوف (تفعيل)'}
                           </button>
                         </td>
+                        <td className="py-3 px-3">
+                          <button
+                            type="button"
+                            disabled={u.id === currentUser.id}
+                            onClick={() => setDeleteTargetUser(u)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-bold disabled:opacity-40"
+                            title="حذف الحساب نهائياً"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            حذف
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -969,365 +918,193 @@ export function AdminDashboard({
         </div>
       )}
 
-      {/* 3. Chapters Manager */}
-      {tab === 'chapters' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-6 bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+      {/* 3 & 4. Chapters & Lessons Manager (Shared with Sheikh) */}
+      {(tab === 'chapters' || tab === 'lessons') && (
+        <CurriculumManager
+          key={tab}
+          chapters={chapters}
+          lessons={lessons}
+          initialMode={tab}
+          onChaptersUpdated={onChaptersUpdated}
+          onLessonsUpdated={onLessonsUpdated}
+        />
+      )}
+
+      {/* 5. Submissions & Data Manager */}
+      {tab === 'data' && (
+        <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
               <h2 className="text-lg font-bold text-[#1E293B]">
-                {editingChapterId ? 'تعديل الباب' : 'إضافة باب دراسي جديد'}
+                إدارة التسجيلات والبيانات ({allSubmissions.length})
               </h2>
-              {editingChapterId && (
-                <button
-                  type="button"
-                  onClick={resetChapterForm}
-                  className="text-xs font-bold text-slate-500 hover:text-slate-800"
-                >
-                  إلغاء التعديل
-                </button>
-              )}
+              <p className="text-xs text-slate-500 mt-0.5">
+                يمكنك حذف أي تسجيل صوتي مع بياناته أو تشغيل تنظيف التسجيلات القديمة
+              </p>
             </div>
 
-            <form onSubmit={(e) => void handleSaveChapter(e)} className="space-y-3.5">
-              <div className="grid grid-cols-4 gap-3">
-                <div className="col-span-1 space-y-1">
-                  <label className="block text-xs font-bold text-slate-700">
-                    الترتيب
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={chapterOrder}
-                    onChange={(e) => setChapterOrder(Number(e.target.value) || 1)}
-                    className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm text-center"
-                  />
-                </div>
-                <div className="col-span-3 space-y-1">
-                  <label className="block text-xs font-bold text-slate-700">
-                    اسم الباب (مثال: التجويد)
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={chapterTitle}
-                    onChange={(e) => setChapterTitle(e.target.value)}
-                    placeholder="مثال: التجويد"
-                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-700">
-                  وصف الباب
-                </label>
-                <textarea
-                  rows={2}
-                  value={chapterDesc}
-                  onChange={(e) => setChapterDesc(e.target.value)}
-                  placeholder="نبذة مختصرة عن موضوعات الباب..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-700">
-                  رابط صورة غلاف الباب (اختياري)
-                </label>
-                <input
-                  type="url"
-                  dir="ltr"
-                  value={chapterThumb}
-                  onChange={(e) => setChapterThumb(e.target.value)}
-                  placeholder="https://..."
-                  className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm text-right"
-                />
-              </div>
-
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                type="submit"
-                disabled={isSavingChapter}
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] rounded-xl bg-[#0F5132] text-white font-bold text-sm hover:bg-[#145A32] disabled:opacity-60 transition-colors"
+                type="button"
+                disabled={isCleaningOldAudio}
+                onClick={() => void handleRunCleanupNow()}
+                className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl bg-amber-50 border border-[#C59B27]/60 text-[#8B6914] text-xs font-bold hover:bg-amber-100 disabled:opacity-60"
               >
-                {isSavingChapter ? (
+                {isCleaningOldAudio ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <Plus className="w-4 h-4" />
+                  <Sparkles className="w-4 h-4" />
                 )}
-                {editingChapterId ? 'حفظ تعديلات الباب' : 'إضافة الباب للمنصة'}
+                تنظيف التسجيلات (+١٥ يوم)
               </button>
-            </form>
+            </div>
           </div>
 
-          <div className="lg:col-span-6 bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-4">
-            <h3 className="text-base font-bold text-[#1E293B]">
-              الأبواب الحالية ({chapters.length})
-            </h3>
-            <div className="space-y-3">
-              {chapters.map((ch) => (
-                <div
-                  key={ch.id}
-                  className="p-4 rounded-2xl border border-slate-200 bg-[#FAF8F5] flex items-start justify-between gap-3"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded-lg bg-[#0F5132] text-white text-xs font-bold">
-                        {ch.sort_order}
-                      </span>
-                      <h4 className="font-bold text-sm text-[#1E293B]">
-                        باب {ch.title}
-                      </h4>
-                    </div>
-                    <p className="text-xs text-slate-600 line-clamp-2">
-                      {ch.description}
-                    </p>
-                  </div>
+          <div className="relative w-full sm:w-80">
+            <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={dataSearch}
+              onChange={(e) => setDataSearch(e.target.value)}
+              placeholder="ابحث باسم الطالب أو رقم الموبايل أو الدرس..."
+              className="w-full pr-10 pl-4 py-2.5 min-h-[44px] rounded-xl border border-slate-300 focus:border-[#0F5132] outline-none text-sm"
+            />
+          </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => startEditChapter(ch)}
-                      className="p-2 min-h-[38px] min-w-[38px] rounded-xl bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 flex items-center justify-center"
-                      aria-label="تعديل الباب"
-                    >
-                      <Edit3 className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteChapter(ch.id)}
-                      className="p-2 min-h-[38px] min-w-[38px] rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 flex items-center justify-center"
-                      aria-label="حذف الباب"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
+          {isLoadingData ? (
+            <div className="space-y-3">
+              {[1, 2, 3].map((n) => (
+                <div key={n} className="h-16 rounded-2xl bg-slate-100 animate-pulse" />
               ))}
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* 4. Lessons Manager */}
-      {tab === 'lessons' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-6 bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h2 className="text-lg font-bold text-[#1E293B]">
-                {editingLessonId ? 'تعديل الدرس' : 'إضافة درس تجويد جديد'}
-              </h2>
-              {editingLessonId && (
-                <button
-                  type="button"
-                  onClick={resetLessonForm}
-                  className="text-xs font-bold text-slate-500 hover:text-slate-800"
-                >
-                  إلغاء التعديل
-                </button>
-              )}
-            </div>
-
-            <form onSubmit={(e) => void handleSaveLesson(e)} className="space-y-3.5">
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-700">
-                  الباب التابع له الدرس
-                </label>
-                <select
-                  value={lessonChapterId}
-                  onChange={(e) => setLessonChapterId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 bg-white text-sm"
-                >
-                  <option value="">-- عام (بدون باب) --</option>
-                  {chapters.map((ch) => (
-                    <option key={ch.id} value={ch.id}>
-                      باب {ch.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-4 gap-3">
-                <div className="col-span-1 space-y-1">
-                  <label className="block text-xs font-bold text-slate-700">
-                    الترتيب
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={lessonOrder}
-                    onChange={(e) => setLessonOrder(Number(e.target.value) || 1)}
-                    className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm text-center"
-                  />
-                </div>
-                <div className="col-span-3 space-y-1">
-                  <label className="block text-xs font-bold text-slate-700">
-                    عنوان الدرس
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={lessonTitle}
-                    onChange={(e) => setLessonTitle(e.target.value)}
-                    placeholder="مثال: أحكام المد الفرعي"
-                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-700">
-                  وصف مختصر
-                </label>
-                <input
-                  type="text"
-                  value={lessonDesc}
-                  onChange={(e) => setLessonDesc(e.target.value)}
-                  placeholder="وصف مبسط لأهداف الدرس"
-                  className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="block text-xs font-bold text-slate-700">
-                    رابط فيديو يوتيوب (اختياري)
-                  </label>
-                  <input
-                    type="url"
-                    dir="ltr"
-                    value={lessonVideo}
-                    onChange={(e) => setLessonVideo(e.target.value)}
-                    placeholder="https://www.youtube.com/watch?v=..."
-                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm text-right"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="block text-xs font-bold text-slate-700">
-                    صورة مصغرة مخصصة (اختياري)
-                  </label>
-                  <input
-                    type="url"
-                    dir="ltr"
-                    value={lessonThumb}
-                    onChange={(e) => setLessonThumb(e.target.value)}
-                    placeholder="يُستخدم غلاف اليوتيوب تلقائياً إن تُرك فارغاً"
-                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm text-right"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-700">
-                  الآيات القرآنية المطلوبة للتلاوة
-                </label>
-                <textarea
-                  rows={4}
-                  required
-                  value={lessonQuran}
-                  onChange={(e) => setLessonQuran(e.target.value)}
-                  placeholder="اكتب الآيات بالتشكيل..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-base font-quran leading-loose"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-700">
-                  ملخص أحكام التجويد
-                </label>
-                <textarea
-                  rows={4}
-                  value={lessonRules}
-                  onChange={(e) => setLessonRules(e.target.value)}
-                  placeholder="نقاط واضحة تشرح أحكام الدرس..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={isSavingLesson}
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] rounded-xl bg-[#0F5132] text-white font-bold text-sm hover:bg-[#145A32] disabled:opacity-60 transition-colors"
-              >
-                {isSavingLesson ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Plus className="w-4 h-4" />
-                )}
-                {editingLessonId
-                  ? 'حفظ التعديلات'
-                  : 'إضافة الدرس وإشعار المشتركين'}
-              </button>
-            </form>
-          </div>
-
-          <div className="lg:col-span-6 bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-4">
-            <h3 className="text-base font-bold text-[#1E293B]">
-              الدروس الحالية ({lessons.length})
-            </h3>
-            <div className="space-y-3">
-              {lessons.map((lesson) => {
-                const chapterTitleName = chapters.find(
-                  (c) => c.id === lesson.chapter_id
-                )?.title
-                return (
-                  <div
-                    key={lesson.id}
-                    className="p-4 rounded-2xl border border-slate-200 bg-[#FAF8F5] flex items-start justify-between gap-3"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="px-2 py-0.5 rounded-lg bg-[#0F5132] text-white text-xs font-bold">
-                          {lesson.level_order}
-                        </span>
-                        {chapterTitleName && (
-                          <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 text-[11px] font-bold">
-                            باب {chapterTitleName}
+          ) : filteredSubmissions.length === 0 ? (
+            <p className="text-center py-8 text-sm text-slate-500">
+              لا توجد تسجيلات مطابقة.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-right border-collapse min-w-[740px]">
+                <thead>
+                  <tr className="border-b border-slate-200 text-xs text-slate-500">
+                    <th className="py-3 px-3 font-bold">الطالب</th>
+                    <th className="py-3 px-3 font-bold">الدرس</th>
+                    <th className="py-3 px-3 font-bold">المدة</th>
+                    <th className="py-3 px-3 font-bold">الحالة</th>
+                    <th className="py-3 px-3 font-bold">التاريخ</th>
+                    <th className="py-3 px-3 font-bold">إجراء</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {filteredSubmissions.map((sub) => {
+                    const meta = STATUS_META[sub.status]
+                    return (
+                      <tr key={sub.id} className="hover:bg-[#FAF8F5]/70">
+                        <td className="py-3 px-3">
+                          <div className="font-bold text-[#1E293B]">
+                            {sub.student?.full_name || 'طالب'}
+                          </div>
+                          <div className="text-xs text-slate-500" dir="ltr">
+                            {sub.student?.phone}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 text-xs font-semibold text-slate-700 max-w-[220px] truncate">
+                          {sub.lesson?.title || 'درس'}
+                        </td>
+                        <td className="py-3 px-3 font-mono text-xs text-slate-600">
+                          {formatDuration(sub.duration_seconds)}
+                        </td>
+                        <td className="py-3 px-3">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${meta.badgeClass}`}
+                          >
+                            {meta.label}
                           </span>
-                        )}
-                        <h4 className="font-bold text-sm text-[#1E293B]">
-                          {lesson.title}
-                        </h4>
-                      </div>
-                      <p className="text-xs text-slate-600 line-clamp-2">
-                        {lesson.description}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => startEditLesson(lesson)}
-                        className="p-2 min-h-[38px] min-w-[38px] rounded-xl bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 flex items-center justify-center"
-                        aria-label="تعديل الدرس"
-                      >
-                        <Edit3 className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteLesson(lesson.id)}
-                        className="p-2 min-h-[38px] min-w-[38px] rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 flex items-center justify-center"
-                        aria-label="حذف الدرس"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                )
-              })}
+                        </td>
+                        <td className="py-3 px-3 text-xs text-slate-500">
+                          {formatArabicDate(sub.created_at)}
+                        </td>
+                        <td className="py-3 px-3">
+                          <button
+                            type="button"
+                            disabled={deletingSubId === sub.id}
+                            onClick={() => void handleDeleteSubmission(sub.id)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-bold disabled:opacity-50"
+                          >
+                            {deletingSubId === sub.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                            حذف التسجيل
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
             </div>
-          </div>
+          )}
         </div>
       )}
 
-      {/* 5. Announcements Manager */}
+      {/* 6. Announcements Manager */}
       {tab === 'announcements' && (
         <AnnouncementsManager
           currentUser={currentUser}
           onChanged={onAnnouncementChanged}
         />
+      )}
+
+      {/* Modal: Confirm Delete User Account */}
+      {deleteTargetUser && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-rose-200 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2 text-rose-700 font-bold">
+                <Trash2 className="w-5 h-5" />
+                <span>تأكيد حذف الحساب نهائياً</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteTargetUser(null)}
+                className="p-2 rounded-xl hover:bg-slate-100 text-slate-500"
+                aria-label="إغلاق"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-sm text-slate-700 leading-relaxed">
+              هل أنت متأكد من حذف حساب{' '}
+              <strong>«{deleteTargetUser.full_name}»</strong> (
+              <span dir="ltr" className="font-mono font-bold">
+                {deleteTargetUser.phone}
+              </span>
+              )؟ سيتم حذف الحساب وجميع تسجيلاته الصوتية وبياناته نهائياً ولا يمكن
+              التراجع عن ذلك.
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTargetUser(null)}
+                className="px-4 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-slate-700 text-sm font-bold"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingUser}
+                onClick={() => void handleConfirmDeleteUser()}
+                className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-rose-700 text-white text-sm font-bold hover:bg-rose-800 disabled:opacity-60"
+              >
+                {isDeletingUser && <Loader2 className="w-4 h-4 animate-spin" />}
+                نعم، احذف الحساب نهائياً
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Modal: Reset User Password */}

@@ -125,12 +125,12 @@ CREATE POLICY "profiles_update_teacher_points"
   ON public.profiles FOR UPDATE
   TO authenticated
   USING (
-    public.current_user_role() IN ('teacher', 'admin')
+    public.current_user_role() IN ('supervisor', 'teacher', 'admin')
     AND public.current_user_is_active()
     AND role = 'student'
   )
   WITH CHECK (
-    public.current_user_role() IN ('teacher', 'admin')
+    public.current_user_role() IN ('supervisor', 'teacher', 'admin')
     AND role = 'student'
   );
 
@@ -160,20 +160,20 @@ DROP POLICY IF EXISTS "chapters_admin_insert" ON public.chapters;
 CREATE POLICY "chapters_admin_insert"
   ON public.chapters FOR INSERT
   TO authenticated
-  WITH CHECK (public.current_user_role() = 'admin' AND public.current_user_is_active());
+  WITH CHECK (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active());
 
 DROP POLICY IF EXISTS "chapters_admin_update" ON public.chapters;
 CREATE POLICY "chapters_admin_update"
   ON public.chapters FOR UPDATE
   TO authenticated
-  USING (public.current_user_role() = 'admin' AND public.current_user_is_active())
-  WITH CHECK (public.current_user_role() = 'admin');
+  USING (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active())
+  WITH CHECK (public.current_user_role() IN ('teacher', 'admin'));
 
 DROP POLICY IF EXISTS "chapters_admin_delete" ON public.chapters;
 CREATE POLICY "chapters_admin_delete"
   ON public.chapters FOR DELETE
   TO authenticated
-  USING (public.current_user_role() = 'admin' AND public.current_user_is_active());
+  USING (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active());
 
 -- ============================================================================
 -- 3. LESSONS TABLE (Linked to Chapters + Thumbnail support)
@@ -212,20 +212,20 @@ DROP POLICY IF EXISTS "lessons_admin_insert" ON public.lessons;
 CREATE POLICY "lessons_admin_insert"
   ON public.lessons FOR INSERT
   TO authenticated
-  WITH CHECK (public.current_user_role() = 'admin' AND public.current_user_is_active());
+  WITH CHECK (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active());
 
 DROP POLICY IF EXISTS "lessons_admin_update" ON public.lessons;
 CREATE POLICY "lessons_admin_update"
   ON public.lessons FOR UPDATE
   TO authenticated
-  USING (public.current_user_role() = 'admin' AND public.current_user_is_active())
-  WITH CHECK (public.current_user_role() = 'admin');
+  USING (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active())
+  WITH CHECK (public.current_user_role() IN ('teacher', 'admin'));
 
 DROP POLICY IF EXISTS "lessons_admin_delete" ON public.lessons;
 CREATE POLICY "lessons_admin_delete"
   ON public.lessons FOR DELETE
   TO authenticated
-  USING (public.current_user_role() = 'admin' AND public.current_user_is_active());
+  USING (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active());
 
 -- ============================================================================
 -- 4. CHAPTER SUBSCRIPTIONS TABLE (اشتراك الطالب في الأبواب)
@@ -333,7 +333,7 @@ CREATE POLICY "submissions_update_supervisor"
   )
   WITH CHECK (
     public.current_user_role() = 'supervisor'
-    AND status IN ('pending', 'supervisor_checked', 'needs_revision')
+    AND status IN ('pending', 'supervisor_checked', 'approved', 'needs_revision')
   );
 
 DROP POLICY IF EXISTS "submissions_delete_admin" ON public.submissions;
@@ -685,6 +685,123 @@ $$;
 REVOKE ALL ON FUNCTION public.admin_reset_user_password(UUID, TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.admin_reset_user_password(UUID, TEXT) TO authenticated;
 
+-- Callable ONLY by Admin to permanently delete a user account (auth + profile + storage audio)
+CREATE OR REPLACE FUNCTION public.admin_delete_user(
+  p_target_user_id UUID
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth, storage
+AS $$
+DECLARE
+  v_caller_role TEXT;
+  v_object_paths TEXT[];
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'غير مصرح';
+  END IF;
+
+  SELECT role INTO v_caller_role
+  FROM public.profiles
+  WHERE id = auth.uid() AND is_active = true;
+
+  IF v_caller_role <> 'admin' THEN
+    RAISE EXCEPTION 'هذا الإجراء متاح لمدير المنصة فقط';
+  END IF;
+
+  IF p_target_user_id = auth.uid() THEN
+    RAISE EXCEPTION 'لا يمكنك حذف حسابك الشخصي أثناء تسجيل الدخول';
+  END IF;
+
+  -- Clean up any audio files belonging to this user's submissions
+  WITH paths AS (
+    SELECT regexp_replace(audio_url, '^.*/recitations/', '') AS obj_name
+    FROM public.submissions
+    WHERE student_id = p_target_user_id
+      AND audio_url IS NOT NULL AND audio_url <> ''
+    UNION
+    SELECT regexp_replace(teacher_audio_url, '^.*/recitations/', '') AS obj_name
+    FROM public.submissions
+    WHERE student_id = p_target_user_id
+      AND teacher_audio_url IS NOT NULL AND teacher_audio_url <> ''
+  )
+  SELECT ARRAY_AGG(obj_name) INTO v_object_paths FROM paths;
+
+  IF v_object_paths IS NOT NULL AND array_length(v_object_paths, 1) > 0 THEN
+    DELETE FROM storage.objects
+    WHERE bucket_id = 'recitations'
+      AND name = ANY(v_object_paths);
+  END IF;
+
+  DELETE FROM auth.users WHERE id = p_target_user_id;
+
+  IF NOT FOUND THEN
+    DELETE FROM public.profiles WHERE id = p_target_user_id;
+  END IF;
+
+  RETURN true;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_delete_user(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_delete_user(UUID) TO authenticated;
+
+-- Callable ONLY by Admin to delete a specific submission and its audio files
+CREATE OR REPLACE FUNCTION public.admin_delete_submission(
+  p_submission_id UUID
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, storage
+AS $$
+DECLARE
+  v_caller_role TEXT;
+  v_sub RECORD;
+  v_paths TEXT[] := ARRAY[]::TEXT[];
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'غير مصرح';
+  END IF;
+
+  SELECT role INTO v_caller_role
+  FROM public.profiles
+  WHERE id = auth.uid() AND is_active = true;
+
+  IF v_caller_role <> 'admin' THEN
+    RAISE EXCEPTION 'هذا الإجراء متاح لمدير المنصة فقط';
+  END IF;
+
+  SELECT id, audio_url, teacher_audio_url INTO v_sub
+  FROM public.submissions
+  WHERE id = p_submission_id;
+
+  IF v_sub.id IS NULL THEN
+    RETURN false;
+  END IF;
+
+  IF v_sub.audio_url IS NOT NULL AND v_sub.audio_url <> '' THEN
+    v_paths := array_append(v_paths, regexp_replace(v_sub.audio_url, '^.*/recitations/', ''));
+  END IF;
+  IF v_sub.teacher_audio_url IS NOT NULL AND v_sub.teacher_audio_url <> '' THEN
+    v_paths := array_append(v_paths, regexp_replace(v_sub.teacher_audio_url, '^.*/recitations/', ''));
+  END IF;
+
+  IF array_length(v_paths, 1) > 0 THEN
+    DELETE FROM storage.objects
+    WHERE bucket_id = 'recitations'
+      AND name = ANY(v_paths);
+  END IF;
+
+  DELETE FROM public.submissions WHERE id = p_submission_id;
+  RETURN true;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_delete_submission(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_delete_submission(UUID) TO authenticated;
+
 -- ============================================================================
 -- 9. SUPABASE STORAGE BUCKET ('recitations') & POLICIES
 -- ============================================================================
@@ -737,6 +854,56 @@ CREATE POLICY "recitations_delete_admin"
   USING (
     bucket_id = 'recitations'
     AND public.current_user_role() = 'admin'
+  );
+
+-- Public storage bucket for Chapter & Lesson cover images
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'covers',
+  'covers',
+  true,
+  5242880,
+  ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+)
+ON CONFLICT (id) DO UPDATE
+  SET public = true,
+      file_size_limit = EXCLUDED.file_size_limit,
+      allowed_mime_types = EXCLUDED.allowed_mime_types;
+
+DROP POLICY IF EXISTS "covers_select_all" ON storage.objects;
+CREATE POLICY "covers_select_all"
+  ON storage.objects FOR SELECT
+  TO anon, authenticated
+  USING (bucket_id = 'covers');
+
+DROP POLICY IF EXISTS "covers_insert_staff" ON storage.objects;
+CREATE POLICY "covers_insert_staff"
+  ON storage.objects FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    bucket_id = 'covers'
+    AND public.current_user_role() IN ('teacher', 'admin')
+    AND public.current_user_is_active()
+  );
+
+DROP POLICY IF EXISTS "covers_update_staff" ON storage.objects;
+CREATE POLICY "covers_update_staff"
+  ON storage.objects FOR UPDATE
+  TO authenticated
+  USING (
+    bucket_id = 'covers'
+    AND public.current_user_role() IN ('teacher', 'admin')
+    AND public.current_user_is_active()
+  );
+
+DROP POLICY IF EXISTS "covers_delete_staff" ON storage.objects;
+CREATE POLICY "covers_delete_staff"
+  ON storage.objects FOR DELETE
+  TO authenticated
+  USING (
+    bucket_id = 'covers'
+    AND public.current_user_role() IN ('teacher', 'admin')
+    AND public.current_user_is_active()
   );
 
 -- ============================================================================

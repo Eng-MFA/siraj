@@ -96,3 +96,40 @@ export async function resolveAudioUrl(pathOrUrl: string | null): Promise<string 
   }
   return data.signedUrl
 }
+
+/**
+ * Uploads a Chapter or Lesson cover image from the user's device to the public 'covers' bucket.
+ */
+export async function uploadCoverImage(
+  file: File,
+  folder: 'chapters' | 'lessons'
+): Promise<string> {
+  if (!supabase) {
+    throw new Error('عميل Supabase غير مهيأ')
+  }
+  if (!file.type.startsWith('image/')) {
+    throw new Error('يرجى اختيار ملف صورة صالح (JPG, PNG, WEBP)')
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('حجم الصورة يجب أن لا يتجاوز 5 ميجابايت')
+  }
+
+  const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg'
+  const safeExt = ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext)
+    ? ext
+    : 'jpg'
+  const filePath = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeExt}`
+
+  const { error } = await supabase.storage.from('covers').upload(filePath, file, {
+    contentType: file.type,
+    cacheControl: '86400',
+    upsert: false,
+  })
+
+  if (error) {
+    throw new Error(`فشل رفع الصورة: ${error.message}`)
+  }
+
+  const { data } = supabase.storage.from('covers').getPublicUrl(filePath)
+  return data.publicUrl
+}

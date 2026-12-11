@@ -10,7 +10,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: [
-        'siraj-logo.svg',
+        'siraj-logo.png',
         'apple-touch-icon.png',
         'pwa-192x192.png',
         'pwa-512x512.png',
@@ -43,11 +43,6 @@ export default defineConfig({
             sizes: '512x512',
             type: 'image/png',
             purpose: 'any maskable',
-          },
-          {
-            src: '/siraj-logo.svg',
-            sizes: 'any',
-            type: 'image/svg+xml',
           },
         ],
       },
