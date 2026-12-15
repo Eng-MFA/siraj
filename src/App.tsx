@@ -4,17 +4,23 @@ import {
   ClipboardCheck,
   Download,
   GraduationCap,
+  Layers,
   LogIn,
   LogOut,
+  Megaphone,
   Shield,
   ShieldAlert,
+  UserCircle2,
 } from 'lucide-react'
 import { AdminDashboard } from './components/AdminDashboard'
+import { AnnouncementsManager } from './components/AnnouncementsManager'
 import { AuthModal } from './components/AuthModal'
 import { BrandLogo } from './components/BrandLogo'
+import { CurriculumManager } from './components/CurriculumManager'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { LessonView } from './components/LessonView'
 import { NotificationsBell } from './components/NotificationsBell'
+import { ProfilePage } from './components/ProfilePage'
 import { PwaInstallBanner, usePwaInstall } from './components/PwaInstallBanner'
 import { ReviewDashboard } from './components/ReviewDashboard'
 import { SetupGuideCard } from './components/SetupGuideCard'
@@ -32,7 +38,14 @@ import type {
 } from './types/database'
 import { ROLE_META } from './utils/formatters'
 
-type ActiveView = 'lessons' | 'student' | 'review' | 'admin'
+type ActiveView =
+  | 'lessons'
+  | 'student'
+  | 'review'
+  | 'curriculum'
+  | 'announcements'
+  | 'admin'
+  | 'profile'
 
 function SirajPlatform() {
   const { showToast } = useToast()
@@ -62,6 +75,7 @@ function SirajPlatform() {
   const [isLoadingSubmissions, setIsLoadingSubmissions] = useState(false)
   const [activeView, setActiveView] = useState<ActiveView>('lessons')
   const [announcementRefreshKey, setAnnouncementRefreshKey] = useState(0)
+  const [homeResetKey, setHomeResetKey] = useState(0)
 
   // Deep-link focus states from notifications
   const [focusedLessonId, setFocusedLessonId] = useState<string | null>(null)
@@ -372,16 +386,26 @@ function SirajPlatform() {
     profile?.role === 'supervisor' ||
     profile?.role === 'teacher' ||
     profile?.role === 'admin'
+  const isTeacher = profile?.role === 'teacher'
   const isAdmin = profile?.role === 'admin'
 
   const effectiveView: ActiveView =
     activeView === 'admin' && !isAdmin
       ? 'lessons'
-      : activeView === 'review' && !canReview
+      : (activeView === 'curriculum' || activeView === 'announcements') &&
+          !isTeacher &&
+          !isAdmin
         ? 'lessons'
-        : activeView === 'student' && !profile
+        : activeView === 'review' && !canReview
           ? 'lessons'
-          : activeView
+          : (activeView === 'student' || activeView === 'profile') && !profile
+            ? 'lessons'
+            : activeView
+
+  const handleGoHome = () => {
+    setActiveView('lessons')
+    setHomeResetKey((k) => k + 1)
+  }
 
   return (
     <div className="min-h-screen islamic-watermark flex flex-col pb-20 sm:pb-8">
@@ -390,18 +414,19 @@ function SirajPlatform() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 sm:h-18 flex items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() => setActiveView('lessons')}
-            className="text-right focus:outline-none"
+            onClick={handleGoHome}
+            className="text-right focus:outline-none cursor-pointer"
+            title="العودة للصفحة الرئيسية"
           >
             <BrandLogo size="sm" showSubtitle />
           </button>
 
           {/* Desktop Navigation */}
-          <nav className="hidden md:flex items-center gap-1.5 bg-[#FAF8F5] p-1 rounded-2xl border border-slate-200/80">
+          <nav className="hidden md:flex items-center gap-1 bg-[#FAF8F5] p-1 rounded-2xl border border-slate-200/80">
             <button
               type="button"
-              onClick={() => setActiveView('lessons')}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+              onClick={handleGoHome}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
                 effectiveView === 'lessons'
                   ? 'bg-[#0F5132] text-white'
                   : 'text-slate-700 hover:bg-white'
@@ -415,14 +440,14 @@ function SirajPlatform() {
               <button
                 type="button"
                 onClick={() => setActiveView('student')}
-                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
                   effectiveView === 'student'
                     ? 'bg-[#0F5132] text-white'
                     : 'text-slate-700 hover:bg-white'
                 }`}
               >
                 <GraduationCap className="w-4 h-4" />
-                لوحتي وتلاواتي
+                لوحتي
               </button>
             )}
 
@@ -430,15 +455,44 @@ function SirajPlatform() {
               <button
                 type="button"
                 onClick={() => setActiveView('review')}
-                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
                   effectiveView === 'review'
                     ? 'bg-[#0F5132] text-white'
                     : 'text-slate-700 hover:bg-white'
                 }`}
               >
                 <ClipboardCheck className="w-4 h-4" />
-                تصحيح التلاوات
+                التصحيح
               </button>
+            )}
+
+            {isTeacher && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('curriculum')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
+                    effectiveView === 'curriculum'
+                      ? 'bg-[#0F5132] text-white'
+                      : 'text-slate-700 hover:bg-white'
+                  }`}
+                >
+                  <Layers className="w-4 h-4" />
+                  إدارة الدروس
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('announcements')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
+                    effectiveView === 'announcements'
+                      ? 'bg-[#0F5132] text-white'
+                      : 'text-slate-700 hover:bg-white'
+                  }`}
+                >
+                  <Megaphone className="w-4 h-4" />
+                  التنويهات
+                </button>
+              </>
             )}
 
             {isAdmin && (
@@ -448,14 +502,14 @@ function SirajPlatform() {
                   setAdminInitialTab('staff')
                   setActiveView('admin')
                 }}
-                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
                   effectiveView === 'admin'
                     ? 'bg-[#0F5132] text-white'
                     : 'text-slate-700 hover:bg-white'
                 }`}
               >
                 <Shield className="w-4 h-4" />
-                إدارة المنصة
+                الإدارة
               </button>
             )}
           </nav>
@@ -484,18 +538,28 @@ function SirajPlatform() {
               <div className="w-28 h-10 rounded-xl bg-slate-100 animate-pulse" />
             ) : profile ? (
               <div className="flex items-center gap-2">
-                <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#FAF8F5] border border-slate-200">
-                  <span className="text-xs font-bold text-[#1E293B]">
+                <button
+                  type="button"
+                  onClick={() => setActiveView('profile')}
+                  className={`inline-flex items-center gap-2 px-3 py-1.5 min-h-[42px] rounded-xl border transition-colors ${
+                    effectiveView === 'profile'
+                      ? 'bg-[#0F5132] text-white border-[#0F5132]'
+                      : 'bg-[#FAF8F5] border-slate-200 hover:border-[#C59B27]'
+                  }`}
+                  title="الملف الشخصي وتغيير كلمة المرور"
+                >
+                  <UserCircle2 className="w-4 h-4 text-[#C59B27] shrink-0" />
+                  <span className="hidden sm:inline text-xs font-bold">
                     {profile.full_name}
                   </span>
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    className={`hidden sm:inline px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                       ROLE_META[profile.role].badgeClass
                     }`}
                   >
                     {ROLE_META[profile.role].label}
                   </span>
-                </div>
+                </button>
 
                 <button
                   type="button"
@@ -579,6 +643,7 @@ function SirajPlatform() {
                 currentUser={profile}
                 isLoadingLessons={isLoadingLessons}
                 announcementRefreshKey={announcementRefreshKey}
+                homeResetKey={homeResetKey}
                 focusedLessonId={focusedLessonId}
                 onClearFocusedLesson={() => setFocusedLessonId(null)}
                 onSaveLessonProgress={handleSaveLessonProgress}
@@ -600,7 +665,7 @@ function SirajPlatform() {
                 grades={myGrades}
                 isLoading={isLoadingSubmissions}
                 announcementRefreshKey={announcementRefreshKey}
-                onGoToLessons={() => setActiveView('lessons')}
+                onGoToLessons={handleGoHome}
               />
             )}
 
@@ -611,11 +676,33 @@ function SirajPlatform() {
                 lessons={lessons}
                 focusedSubmissionId={focusedSubmissionId}
                 onClearFocusedSubmission={() => setFocusedSubmissionId(null)}
-                onChaptersUpdated={fetchChapters}
-                onLessonsUpdated={fetchLessons}
-                onAnnouncementChanged={() =>
-                  setAnnouncementRefreshKey((k) => k + 1)
-                }
+              />
+            )}
+
+            {effectiveView === 'curriculum' &&
+              profile &&
+              (isTeacher || isAdmin) && (
+                <CurriculumManager
+                  chapters={chapters}
+                  lessons={lessons}
+                  onChaptersUpdated={fetchChapters}
+                  onLessonsUpdated={fetchLessons}
+                />
+              )}
+
+            {effectiveView === 'announcements' &&
+              profile &&
+              (isTeacher || isAdmin) && (
+                <AnnouncementsManager
+                  currentUser={profile}
+                  onChanged={() => setAnnouncementRefreshKey((k) => k + 1)}
+                />
+              )}
+
+            {effectiveView === 'profile' && profile && (
+              <ProfilePage
+                profile={profile}
+                onProfileUpdated={(updated) => setProfile(updated)}
               />
             )}
 
@@ -637,11 +724,11 @@ function SirajPlatform() {
       </main>
 
       {/* Sticky Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-2 py-1.5 flex items-center justify-around">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-1.5 py-1.5 flex items-center justify-around">
         <button
           type="button"
-          onClick={() => setActiveView('lessons')}
-          className={`flex flex-col items-center justify-center gap-0.5 px-3 py-1.5 min-h-[48px] rounded-xl text-[11px] font-bold ${
+          onClick={handleGoHome}
+          className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold ${
             effectiveView === 'lessons' ? 'text-[#0F5132]' : 'text-slate-500'
           }`}
         >
@@ -653,7 +740,7 @@ function SirajPlatform() {
           <button
             type="button"
             onClick={() => setActiveView('student')}
-            className={`flex flex-col items-center justify-center gap-0.5 px-3 py-1.5 min-h-[48px] rounded-xl text-[11px] font-bold ${
+            className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold ${
               effectiveView === 'student' ? 'text-[#0F5132]' : 'text-slate-500'
             }`}
           >
@@ -666,7 +753,7 @@ function SirajPlatform() {
           <button
             type="button"
             onClick={() => setActiveView('review')}
-            className={`flex flex-col items-center justify-center gap-0.5 px-3 py-1.5 min-h-[48px] rounded-xl text-[11px] font-bold ${
+            className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold ${
               effectiveView === 'review' ? 'text-[#0F5132]' : 'text-slate-500'
             }`}
           >
@@ -675,11 +762,40 @@ function SirajPlatform() {
           </button>
         )}
 
+        {isTeacher && (
+          <>
+            <button
+              type="button"
+              onClick={() => setActiveView('curriculum')}
+              className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold ${
+                effectiveView === 'curriculum'
+                  ? 'text-[#0F5132]'
+                  : 'text-slate-500'
+              }`}
+            >
+              <Layers className="w-5 h-5" />
+              <span>الدروس</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('announcements')}
+              className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold ${
+                effectiveView === 'announcements'
+                  ? 'text-[#0F5132]'
+                  : 'text-slate-500'
+              }`}
+            >
+              <Megaphone className="w-5 h-5" />
+              <span>التنويهات</span>
+            </button>
+          </>
+        )}
+
         {isAdmin && (
           <button
             type="button"
             onClick={() => setActiveView('admin')}
-            className={`flex flex-col items-center justify-center gap-0.5 px-3 py-1.5 min-h-[48px] rounded-xl text-[11px] font-bold ${
+            className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold ${
               effectiveView === 'admin' ? 'text-[#0F5132]' : 'text-slate-500'
             }`}
           >

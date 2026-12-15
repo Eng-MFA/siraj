@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowRight,
   Award,
   BookOpen,
   CheckCircle2,
+  ChevronLeft,
   ClipboardCheck,
   Clock,
   FileSpreadsheet,
+  Layers,
   Loader2,
   Lock,
   LogOut,
   MapPin,
-  Megaphone,
   MessageCircle,
   Phone,
   Play,
@@ -42,8 +44,6 @@ import {
   formatDuration,
   STATUS_META,
 } from '../utils/formatters'
-import { AnnouncementsManager } from './AnnouncementsManager'
-import { CurriculumManager } from './CurriculumManager'
 import { useToast } from './ToastProvider'
 import { VoiceRecorder } from './VoiceRecorder'
 import { WaveformPlayer } from './WaveformPlayer'
@@ -54,9 +54,6 @@ interface ReviewDashboardProps {
   lessons: Lesson[]
   focusedSubmissionId?: string | null
   onClearFocusedSubmission?: () => void
-  onChaptersUpdated: () => Promise<void>
-  onLessonsUpdated: () => Promise<void>
-  onAnnouncementChanged: () => void
 }
 
 const LOCK_TIMEOUT_MS = 20 * 60 * 1000 // 20 minutes auto-unlock timeout
@@ -440,18 +437,14 @@ export function ReviewDashboard({
   lessons,
   focusedSubmissionId,
   onClearFocusedSubmission,
-  onChaptersUpdated,
-  onLessonsUpdated,
-  onAnnouncementChanged,
 }: ReviewDashboardProps) {
   const { showToast } = useToast()
-  const [section, setSection] = useState<
-    'queue' | 'grades' | 'curriculum' | 'announcements'
-  >('queue')
-  const [selectedChapterId, setSelectedChapterId] = useState<string>('all')
-  const [selectedLessonId, setSelectedLessonId] = useState<string>(
-    () => lessons[0]?.id ?? 'all'
+  const [section, setSection] = useState<'queue' | 'grades'>('queue')
+  const [selectedChapterId, setSelectedChapterId] = useState<string>(
+    () => chapters[0]?.id ?? 'all'
   )
+  const [selectedLessonId, setSelectedLessonId] = useState<string | null>(null)
+  const [gradeLessonFilter, setGradeLessonFilter] = useState<string>('all')
   const [studentViewTab, setStudentViewTab] = useState<
     'pending' | 'history' | 'unrecorded'
   >('pending')
@@ -465,7 +458,7 @@ export function ReviewDashboard({
   const [nowTs, setNowTs] = useState(() => Date.now())
 
   const cleanupTriggeredRef = useRef(false)
-  const canManageCurriculumAndAnnouncements =
+  const canRunCleanup =
     currentUser.role === 'teacher' || currentUser.role === 'admin'
   // Both Sheikh, Admin, and Assistant Sheikh (supervisor) can approve directly;
   // notifications keep the Sheikh informed of every review.
@@ -475,19 +468,14 @@ export function ReviewDashboard({
     currentUser.role === 'admin'
 
   useEffect(() => {
-    if (
-      cleanupTriggeredRef.current ||
-      !supabase ||
-      !canManageCurriculumAndAnnouncements
-    )
-      return
+    if (cleanupTriggeredRef.current || !supabase || !canRunCleanup) return
     cleanupTriggeredRef.current = true
     void supabase.rpc('cleanup_expired_audio').then(({ data }) => {
       if (Array.isArray(data) && data.length > 0) {
         void removeRecitationFiles(data as string[])
       }
     })
-  }, [canManageCurriculumAndAnnouncements])
+  }, [canRunCleanup])
 
   const fetchData = useCallback(async () => {
     if (!supabase) return
@@ -632,26 +620,24 @@ export function ReviewDashboard({
   }, [focusedSubmissionId, submissions, onClearFocusedSubmission])
 
   const visibleLessons = useMemo(() => {
-    if (selectedChapterId === 'all') return lessons
-    return lessons.filter((l) => l.chapter_id === selectedChapterId)
+    const list =
+      selectedChapterId === 'all'
+        ? lessons
+        : lessons.filter((l) => l.chapter_id === selectedChapterId)
+    return list
+      .slice()
+      .sort(
+        (a, b) =>
+          (a.order_index || a.level_order) - (b.order_index || b.level_order)
+      )
   }, [lessons, selectedChapterId])
 
-  const effectiveLessonId = useMemo(() => {
-    if (selectedLessonId === 'all') return 'all'
-    if (visibleLessons.some((l) => l.id === selectedLessonId)) {
-      return selectedLessonId
-    }
-    return visibleLessons[0]?.id ?? 'all'
-  }, [selectedLessonId, visibleLessons])
+  const effectiveLessonId = selectedLessonId
 
   const lessonScopedSubmissions = useMemo(() => {
-    if (effectiveLessonId === 'all') {
-      if (selectedChapterId === 'all') return submissions
-      const lessonIds = new Set(visibleLessons.map((l) => l.id))
-      return submissions.filter((s) => lessonIds.has(s.lesson_id))
-    }
+    if (!effectiveLessonId) return []
     return submissions.filter((s) => s.lesson_id === effectiveLessonId)
-  }, [submissions, effectiveLessonId, selectedChapterId, visibleLessons])
+  }, [submissions, effectiveLessonId])
 
   const pendingInLesson = useMemo(
     () =>
@@ -675,7 +661,7 @@ export function ReviewDashboard({
   )
 
   const unrecordedStudents = useMemo(() => {
-    if (effectiveLessonId === 'all') return []
+    if (!effectiveLessonId) return []
     const recordedStudentIds = new Set(
       lessonScopedSubmissions.map((s) => s.student_id)
     )
@@ -698,12 +684,13 @@ export function ReviewDashboard({
     return found
   }, [displayedSubmissions, selectedId, currentUser.id, nowTs])
 
-  const currentLessonObj = lessons.find((l) => l.id === effectiveLessonId) ?? null
+  const currentLessonObj =
+    lessons.find((l) => l.id === effectiveLessonId) ?? null
 
   const filteredGrades = useMemo(() => {
     const q = gradeSearch.trim().toLowerCase()
     return allGrades.filter((g) => {
-      if (effectiveLessonId !== 'all' && g.lesson_id !== effectiveLessonId) {
+      if (gradeLessonFilter !== 'all' && g.lesson_id !== gradeLessonFilter) {
         return false
       }
       if (!q) return true
@@ -713,7 +700,7 @@ export function ReviewDashboard({
         (g.lesson?.title ?? '').toLowerCase().includes(q)
       )
     })
-  }, [allGrades, effectiveLessonId, gradeSearch])
+  }, [allGrades, gradeLessonFilter, gradeSearch])
 
   const exportGradesToExcel = () => {
     if (filteredGrades.length === 0) {
@@ -771,6 +758,7 @@ export function ReviewDashboard({
 
   return (
     <div className="space-y-6">
+      {/* Review Page ONLY contains: Grading Lessons + Grades Log */}
       <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-xs w-fit">
         <button
           type="button"
@@ -782,7 +770,7 @@ export function ReviewDashboard({
           }`}
         >
           <ClipboardCheck className="w-4 h-4" />
-          مراجعة وتصحيح التلاوات حسب الدرس
+          تصحيح الدروس
         </button>
 
         <button
@@ -795,52 +783,11 @@ export function ReviewDashboard({
           }`}
         >
           <FileSpreadsheet className="w-4 h-4" />
-          سجل الدرجات والتصدير (Excel)
+          سجل الدرجات (Excel)
         </button>
-
-        {canManageCurriculumAndAnnouncements && (
-          <>
-            <button
-              type="button"
-              onClick={() => setSection('curriculum')}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-colors ${
-                section === 'curriculum'
-                  ? 'bg-[#0F5132] text-white'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              <BookOpen className="w-4 h-4" />
-              إدارة الأبواب والدروس
-            </button>
-            <button
-              type="button"
-              onClick={() => setSection('announcements')}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-colors ${
-                section === 'announcements'
-                  ? 'bg-[#0F5132] text-white'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              <Megaphone className="w-4 h-4" />
-              إدارة الإعلانات والتنويهات
-            </button>
-          </>
-        )}
       </div>
 
-      {section === 'announcements' && canManageCurriculumAndAnnouncements ? (
-        <AnnouncementsManager
-          currentUser={currentUser}
-          onChanged={onAnnouncementChanged}
-        />
-      ) : section === 'curriculum' && canManageCurriculumAndAnnouncements ? (
-        <CurriculumManager
-          chapters={chapters}
-          lessons={lessons}
-          onChaptersUpdated={onChaptersUpdated}
-          onLessonsUpdated={onLessonsUpdated}
-        />
-      ) : section === 'grades' ? (
+      {section === 'grades' ? (
         <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
             <div>
@@ -875,14 +822,14 @@ export function ReviewDashboard({
             </div>
 
             <select
-              value={effectiveLessonId}
-              onChange={(e) => setSelectedLessonId(e.target.value)}
+              value={gradeLessonFilter}
+              onChange={(e) => setGradeLessonFilter(e.target.value)}
               className="px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 bg-[#FAF8F5] text-xs sm:text-sm font-bold"
             >
               <option value="all">كل الدروس</option>
               {lessons.map((l) => (
                 <option key={l.id} value={l.id}>
-                  الدرس {l.level_order}: {l.title}
+                  الدرس {l.order_index || l.level_order}: {l.title}
                 </option>
               ))}
             </select>
@@ -944,105 +891,191 @@ export function ReviewDashboard({
             </div>
           )}
         </div>
-      ) : (
-        <div className="space-y-6">
-          {/* Chapter & Lesson Selector Header */}
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-4 sm:p-5 space-y-4">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <BookOpen className="w-5 h-5 text-[#0F5132]" />
-                <div>
-                  <h2 className="font-bold text-base text-[#1E293B]">
-                    اختر الدرس لمتابعة من سجّل ومن لم يسجّل بعد
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    يصلك إشعار تلقائي عند تسجيل أي طالب جديد أو عند التصحيح
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={selectedChapterId}
-                  onChange={(e) => setSelectedChapterId(e.target.value)}
-                  className="px-3 py-2 min-h-[42px] rounded-xl border border-slate-300 bg-[#FAF8F5] text-xs sm:text-sm font-bold text-[#1E293B]"
-                >
-                  <option value="all">كل الأبواب</option>
-                  {chapters.map((ch) => (
-                    <option key={ch.id} value={ch.id}>
-                      باب {ch.title}
-                    </option>
-                  ))}
-                </select>
+      ) : !effectiveLessonId ? (
+        /* STEP 1 & 2: Choose Chapter -> Vertical Stacked Lesson Bars */
+        <div className="space-y-5">
+          {/* Chapter Selector Pills */}
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-5 space-y-4">
+            <div className="flex items-center gap-2.5">
+              <Layers className="w-5 h-5 text-[#0F5132]" />
+              <div>
+                <h2 className="font-bold text-base text-[#1E293B]">
+                  اختر الباب ثم اختر الدرس المراد تصحيحه
+                </h2>
+                <p className="text-xs text-slate-500">
+                  يظهر أمام كل درس عدد التسجيلات المنتظرة والمصححة والطلاب الذين لم يسجلوا بعد
+                </p>
               </div>
             </div>
 
-            {/* Per-lesson pill bar */}
             <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedLessonId('all')
-                  if (studentViewTab === 'unrecorded') {
-                    setStudentViewTab('pending')
-                  }
-                }}
-                className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold border transition-colors ${
-                  effectiveLessonId === 'all'
-                    ? 'bg-[#0F5132] text-white border-[#0F5132]'
-                    : 'bg-[#FAF8F5] text-slate-700 border-slate-200 hover:border-[#C59B27]'
-                }`}
-              >
-                كل الدروس ({submissions.length})
-              </button>
-
-              {visibleLessons.map((lesson) => {
-                const pendingCount = submissions.filter(
+              {chapters.map((ch) => {
+                const chLessonIds = new Set(
+                  lessons.filter((l) => l.chapter_id === ch.id).map((l) => l.id)
+                )
+                const chPending = submissions.filter(
                   (s) =>
-                    s.lesson_id === lesson.id &&
+                    chLessonIds.has(s.lesson_id) &&
                     (s.status === 'pending' || s.status === 'supervisor_checked')
                 ).length
-                const isSelected = effectiveLessonId === lesson.id
+                const isSelected = selectedChapterId === ch.id
 
                 return (
                   <button
-                    key={lesson.id}
+                    key={ch.id}
                     type="button"
-                    onClick={() => setSelectedLessonId(lesson.id)}
-                    className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold border transition-colors ${
+                    onClick={() => {
+                      setSelectedChapterId(ch.id)
+                      setSelectedLessonId(null)
+                      setSelectedId(null)
+                    }}
+                    className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-2xl text-xs sm:text-sm font-bold border transition-all ${
                       isSelected
-                        ? 'bg-[#0F5132] text-white border-[#0F5132]'
-                        : 'bg-[#FAF8F5] text-slate-700 border-slate-200 hover:border-[#C59B27]'
+                        ? 'bg-[#0F5132] text-white border-[#0F5132] shadow-xs'
+                        : 'bg-[#FAF8F5] text-[#1E293B] border-slate-200 hover:border-[#C59B27]'
                     }`}
                   >
-                    <span>
-                      الدرس {lesson.level_order}: {lesson.title}
-                    </span>
-                    {pendingCount > 0 && (
+                    <BookOpen className="w-4 h-4 text-[#D4AF37]" />
+                    <span>باب {ch.title}</span>
+                    {chPending > 0 && (
                       <span
-                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
                           isSelected
                             ? 'bg-[#D4AF37] text-[#1E293B]'
                             : 'bg-amber-100 text-amber-900'
                         }`}
                       >
-                        {pendingCount}
+                        {chPending}
                       </span>
                     )}
                   </button>
                 )
               })}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedChapterId('all')
+                  setSelectedLessonId(null)
+                  setSelectedId(null)
+                }}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-2xl text-xs sm:text-sm font-bold border transition-all ${
+                  selectedChapterId === 'all'
+                    ? 'bg-[#0F5132] text-white border-[#0F5132] shadow-xs'
+                    : 'bg-[#FAF8F5] text-slate-600 border-slate-200 hover:border-[#C59B27]'
+                }`}
+              >
+                جميع الأبواب
+              </button>
+            </div>
+          </div>
+
+          {/* Vertical Stacked Lesson Bars */}
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-5 space-y-3">
+            <h3 className="font-bold text-sm text-slate-600 mb-2">
+              الدروس ({visibleLessons.length}) — اضغط على أي درس لفتح شاشة التصحيح:
+            </h3>
+
+            {visibleLessons.length === 0 ? (
+              <p className="text-center py-8 text-sm text-slate-500 bg-[#FAF8F5] rounded-2xl">
+                لا توجد دروس في هذا الباب بعد.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {visibleLessons.map((lesson) => {
+                  const lessonSubs = submissions.filter(
+                    (s) => s.lesson_id === lesson.id
+                  )
+                  const pendingCount = lessonSubs.filter(
+                    (s) =>
+                      s.status === 'pending' || s.status === 'supervisor_checked'
+                  ).length
+                  const reviewedCount = lessonSubs.filter(
+                    (s) =>
+                      s.status === 'approved' || s.status === 'needs_revision'
+                  ).length
+                  const recordedStudentIds = new Set(
+                    lessonSubs.map((s) => s.student_id)
+                  )
+                  const unrecordedCount = students.filter(
+                    (st) => !recordedStudentIds.has(st.id)
+                  ).length
+
+                  return (
+                    <button
+                      key={lesson.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedLessonId(lesson.id)
+                        setSelectedId(null)
+                        setStudentViewTab('pending')
+                      }}
+                      className="w-full text-right p-4 rounded-2xl border border-slate-200 bg-[#FAF8F5]/70 hover:bg-emerald-50/50 hover:border-[#0F5132] transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 group"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="px-3 py-1.5 rounded-xl bg-[#0F5132] text-[#FDE68A] text-xs font-extrabold shrink-0">
+                          الدرس {lesson.order_index || lesson.level_order}
+                        </span>
+                        <span className="font-bold text-sm sm:text-base text-[#1E293B] group-hover:text-[#0F5132] truncate">
+                          {lesson.title}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 flex-wrap shrink-0">
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
+                            pendingCount > 0
+                              ? 'bg-amber-100 text-amber-900 border-amber-300'
+                              : 'bg-white text-slate-500 border-slate-200'
+                          }`}
+                        >
+                          بانتظار التصحيح: {pendingCount}
+                        </span>
+                        <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-[#0F5132] border border-emerald-200">
+                          مصححة: {reviewedCount}
+                        </span>
+                        <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                          لم يسجلوا: {unrecordedCount}
+                        </span>
+                        <ChevronLeft className="w-5 h-5 text-slate-400 group-hover:text-[#0F5132] hidden sm:block" />
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        /* STEP 3: Selected Lesson Grading Workspace */
+        <div className="space-y-5">
+          <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex items-center justify-between flex-wrap gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedLessonId(null)
+                  setSelectedId(null)
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-[#FAF8F5] border border-slate-200 text-slate-700 hover:border-[#0F5132] hover:text-[#0F5132] text-xs font-bold"
+              >
+                <ArrowRight className="w-4 h-4" />
+                العودة لقائمة الدروس
+              </button>
+              <div>
+                <h2 className="font-bold text-sm sm:text-base text-[#0F5132]">
+                  الدرس{' '}
+                  {currentLessonObj?.order_index || currentLessonObj?.level_order}
+                  : {currentLessonObj?.title}
+                </h2>
+              </div>
             </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Left Column: Pending / Reviewed / Unrecorded */}
             <div className="lg:col-span-5 bg-white rounded-3xl border border-slate-200 shadow-xs p-4 sm:p-5 space-y-4 h-fit">
-              <div
-                className={`grid gap-1.5 bg-[#FAF8F5] p-1.5 rounded-2xl border border-slate-200/70 ${
-                  effectiveLessonId === 'all' ? 'grid-cols-2' : 'grid-cols-3'
-                }`}
-              >
+              <div className="grid grid-cols-3 gap-1.5 bg-[#FAF8F5] p-1.5 rounded-2xl border border-slate-200/70">
                 <button
                   type="button"
                   onClick={() => setStudentViewTab('pending')}
@@ -1065,19 +1098,17 @@ export function ReviewDashboard({
                 >
                   تم تصحيحها ({historyInLesson.length})
                 </button>
-                {effectiveLessonId !== 'all' && (
-                  <button
-                    type="button"
-                    onClick={() => setStudentViewTab('unrecorded')}
-                    className={`py-2 px-1.5 min-h-[42px] rounded-xl text-xs font-bold transition-colors ${
-                      studentViewTab === 'unrecorded'
-                        ? 'bg-rose-700 text-white'
-                        : 'text-rose-700 hover:bg-rose-50'
-                    }`}
-                  >
-                    لم يسجلوا ({unrecordedStudents.length})
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setStudentViewTab('unrecorded')}
+                  className={`py-2 px-1.5 min-h-[42px] rounded-xl text-xs font-bold transition-colors ${
+                    studentViewTab === 'unrecorded'
+                      ? 'bg-rose-700 text-white'
+                      : 'text-rose-700 hover:bg-rose-50'
+                  }`}
+                >
+                  لم يسجلوا ({unrecordedStudents.length})
+                </button>
               </div>
 
               {isLoading ? (

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Bell,
+  BellRing,
   BookOpen,
-  CheckCheck,
   KeyRound,
   Mic,
   Sparkles,
+  Trash2,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import type { AppNotification, NotificationType } from '../types/database'
@@ -30,13 +31,53 @@ function getNotificationIcon(type: NotificationType) {
   }
 }
 
+async function triggerDeviceNotification(title: string, body: string) {
+  if (typeof window === 'undefined' || !('Notification' in window)) return
+  if (Notification.permission !== 'granted') return
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.ready
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, {
+          body,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          dir: 'rtl',
+          lang: 'ar',
+        })
+        return
+      }
+    }
+    new Notification(title, {
+      body,
+      icon: '/pwa-192x192.png',
+      dir: 'rtl',
+      lang: 'ar',
+    })
+  } catch {
+    // Fallback ignored if OS blocks notification
+  }
+}
+
 export function NotificationsBell({
   userId,
   onNavigateFromNotification,
 }: NotificationsBellProps) {
   const [open, setOpen] = useState(false)
   const [notifications, setNotifications] = useState<AppNotification[]>([])
+  const [permissionState, setPermissionState] = useState<
+    NotificationPermission | 'unsupported'
+  >(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      return 'unsupported'
+    }
+    return Notification.permission
+  })
+
   const panelRef = useRef<HTMLDivElement | null>(null)
+  const knownIdsRef = useRef<Set<string>>(new Set())
+  const initializedRef = useRef(false)
 
   const fetchNotifications = useCallback(async () => {
     if (!supabase) return
@@ -48,7 +89,17 @@ export function NotificationsBell({
       .limit(30)
 
     if (!error && data) {
-      setNotifications(data as AppNotification[])
+      const list = data as AppNotification[]
+      if (initializedRef.current) {
+        for (const item of list) {
+          if (!knownIdsRef.current.has(item.id)) {
+            void triggerDeviceNotification(item.title, item.message)
+          }
+        }
+      }
+      knownIdsRef.current = new Set(list.map((n) => n.id))
+      initializedRef.current = true
+      setNotifications(list)
     }
   }, [userId])
 
@@ -56,7 +107,7 @@ export function NotificationsBell({
     void fetchNotifications()
   }, [fetchNotifications])
 
-  // Real-time subscription + lightweight 30s fallback refresh
+  // Real-time subscription + 25s fallback poll
   useEffect(() => {
     if (!supabase) return
     const channel = supabase
@@ -64,7 +115,24 @@ export function NotificationsBell({
       .on(
         'postgres_changes',
         {
-          event: '*',
+          event: 'INSERT',
+          schema: 'public',
+          table: 'notifications',
+          filter: `recipient_id=eq.${userId}`,
+        },
+        (payload) => {
+          const incoming = payload.new as AppNotification | undefined
+          if (incoming && !knownIdsRef.current.has(incoming.id)) {
+            knownIdsRef.current.add(incoming.id)
+            void triggerDeviceNotification(incoming.title, incoming.message)
+          }
+          void fetchNotifications()
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'DELETE',
           schema: 'public',
           table: 'notifications',
           filter: `recipient_id=eq.${userId}`,
@@ -77,7 +145,7 @@ export function NotificationsBell({
 
     const interval = window.setInterval(() => {
       void fetchNotifications()
-    }, 30000)
+    }, 25000)
 
     return () => {
       window.clearInterval(interval)
@@ -97,33 +165,38 @@ export function NotificationsBell({
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [open])
 
-  const unreadCount = notifications.filter((n) => !n.is_read).length
-
-  const markAsRead = async (item: AppNotification) => {
-    if (!supabase) return
-    if (!item.is_read) {
-      await supabase
-        .from('notifications')
-        .update({ is_read: true })
-        .eq('id', item.id)
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === item.id ? { ...n, is_read: true } : n))
+  const requestDevicePermission = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return
+    const res = await Notification.requestPermission()
+    setPermissionState(res)
+    if (res === 'granted') {
+      void triggerDeviceNotification(
+        'تم تفعيل إشعارات سراج',
+        'ستصلك تنبيهات الدروس والتصحيحات الجديدة مباشرة على جهازك.'
       )
     }
+  }
+
+  // Delete notification immediately when viewed/clicked
+  const handleOpenAndDelete = async (item: AppNotification) => {
+    setNotifications((prev) => prev.filter((n) => n.id !== item.id))
+    knownIdsRef.current.delete(item.id)
     setOpen(false)
     onNavigateFromNotification?.(item)
+
+    if (supabase) {
+      await supabase.from('notifications').delete().eq('id', item.id)
+    }
   }
 
-  const markAllRead = async () => {
-    if (!supabase || unreadCount === 0) return
-    await supabase
-      .from('notifications')
-      .update({ is_read: true })
-      .eq('recipient_id', userId)
-      .eq('is_read', false)
-
-    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })))
+  const handleDeleteAll = async () => {
+    if (!supabase || notifications.length === 0) return
+    setNotifications([])
+    knownIdsRef.current.clear()
+    await supabase.from('notifications').delete().eq('recipient_id', userId)
   }
+
+  const count = notifications.length
 
   return (
     <div className="relative" ref={panelRef}>
@@ -137,9 +210,9 @@ export function NotificationsBell({
         aria-label="الإشعارات"
       >
         <Bell className="w-5 h-5" />
-        {unreadCount > 0 && (
+        {count > 0 && (
           <span className="absolute -top-1.5 -left-1.5 min-w-[20px] h-5 px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow-xs">
-            {unreadCount > 99 ? '99+' : unreadCount}
+            {count > 99 ? '99+' : count}
           </span>
         )}
       </button>
@@ -148,34 +221,48 @@ export function NotificationsBell({
         <div className="fixed sm:absolute left-4 right-4 sm:right-auto sm:left-0 top-18 sm:top-full sm:mt-2 sm:w-96 bg-white rounded-2xl border border-slate-200 shadow-2xl z-50 overflow-hidden">
           <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-[#FAF8F5]">
             <span className="font-bold text-sm text-[#1E293B]">
-              الإشعارات ({unreadCount} غير مقروء)
+              الإشعارات ({count})
             </span>
-            {unreadCount > 0 && (
+            {count > 0 && (
               <button
                 type="button"
-                onClick={() => void markAllRead()}
-                className="inline-flex items-center gap-1 text-xs font-bold text-[#0F5132] hover:underline"
+                onClick={() => void handleDeleteAll()}
+                className="inline-flex items-center gap-1 text-xs font-bold text-rose-700 hover:underline"
               >
-                <CheckCheck className="w-3.5 h-3.5" />
-                قراءة الكل
+                <Trash2 className="w-3.5 h-3.5" />
+                مسح الكل
               </button>
             )}
           </div>
 
+          {permissionState === 'default' && (
+            <div className="px-4 py-2.5 bg-amber-50/90 border-b border-amber-200 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-amber-950">
+                فعّل إشعارات الهاتف/الجهاز لتصلك التنبيهات فوراً
+              </span>
+              <button
+                type="button"
+                onClick={() => void requestDevicePermission()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0F5132] text-white text-[11px] font-bold shrink-0"
+              >
+                <BellRing className="w-3 h-3 text-[#FDE68A]" />
+                تفعيل
+              </button>
+            </div>
+          )}
+
           <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
             {notifications.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-500">
-                لا توجد إشعارات حالياً.
+                لا توجد إشعارات جديدة حالياً.
               </div>
             ) : (
               notifications.map((item) => (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => void markAsRead(item)}
-                  className={`w-full text-right p-3.5 hover:bg-[#FAF8F5] transition-colors flex items-start gap-3 ${
-                    !item.is_read ? 'bg-emerald-50/40' : ''
-                  }`}
+                  onClick={() => void handleOpenAndDelete(item)}
+                  className="w-full text-right p-3.5 hover:bg-[#FAF8F5] transition-colors flex items-start gap-3 bg-emerald-50/30"
                 >
                   <div className="w-8 h-8 rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0 mt-0.5">
                     {getNotificationIcon(item.type)}
@@ -185,15 +272,13 @@ export function NotificationsBell({
                       <span className="font-bold text-xs text-[#1E293B] truncate">
                         {item.title}
                       </span>
-                      {!item.is_read && (
-                        <span className="w-2 h-2 rounded-full bg-[#0F5132] shrink-0" />
-                      )}
+                      <span className="w-2 h-2 rounded-full bg-[#0F5132] shrink-0" />
                     </div>
                     <p className="text-xs text-slate-600 leading-relaxed">
                       {item.message}
                     </p>
                     <p className="text-[10px] text-slate-400">
-                      {formatArabicDate(item.created_at)}
+                      {formatArabicDate(item.created_at)} • اضغط للفتح والحذف
                     </p>
                   </div>
                 </button>

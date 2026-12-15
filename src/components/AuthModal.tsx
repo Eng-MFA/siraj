@@ -12,6 +12,20 @@ interface AuthModalProps {
   onSuccess: () => void
 }
 
+function loadRememberedCredentials(): { phone: string; password: string } {
+  try {
+    const raw = localStorage.getItem('siraj_remembered_login')
+    if (!raw) return { phone: '', password: '' }
+    const parsed = JSON.parse(raw) as { phone?: string; password?: string }
+    return {
+      phone: typeof parsed.phone === 'string' ? parsed.phone : '',
+      password: typeof parsed.password === 'string' ? parsed.password : '',
+    }
+  } catch {
+    return { phone: '', password: '' }
+  }
+}
+
 export function AuthModal({
   isOpen,
   initialTab = 'login',
@@ -21,8 +35,11 @@ export function AuthModal({
   const { showToast } = useToast()
   const [tab, setTab] = useState<'login' | 'register' | 'forgot'>(initialTab)
   const [fullName, setFullName] = useState('')
-  const [phone, setPhone] = useState('')
-  const [password, setPassword] = useState('')
+  const [phone, setPhone] = useState(() => loadRememberedCredentials().phone)
+  const [password, setPassword] = useState(
+    () => loadRememberedCredentials().password
+  )
+  const [rememberMe, setRememberMe] = useState(true)
   const [resetNote, setResetNote] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [resetSent, setResetSent] = useState(false)
@@ -102,6 +119,19 @@ export function AuthModal({
           return
         }
 
+        if (rememberMe) {
+          try {
+            localStorage.setItem(
+              'siraj_remembered_login',
+              JSON.stringify({ phone: phoneCheck.normalized, password })
+            )
+          } catch {
+            // Ignore storage quota error
+          }
+        } else {
+          localStorage.removeItem('siraj_remembered_login')
+        }
+
         showToast('أهلاً بك في منصة سراج', 'success')
         onSuccess()
         onClose()
@@ -125,6 +155,17 @@ export function AuthModal({
             setError(`تعذر إنشاء الحساب: ${signUpError.message}`)
           }
           return
+        }
+
+        if (rememberMe) {
+          try {
+            localStorage.setItem(
+              'siraj_remembered_login',
+              JSON.stringify({ phone: phoneCheck.normalized, password })
+            )
+          } catch {
+            // Ignore storage quota error
+          }
         }
 
         if (!data.session) {
@@ -267,6 +308,8 @@ export function AuthModal({
                 <Phone className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="tel"
+                  name="username"
+                  autoComplete="username"
                   inputMode="tel"
                   required
                   dir="ltr"
@@ -315,6 +358,10 @@ export function AuthModal({
                   <KeyRound className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="password"
+                    name="password"
+                    autoComplete={
+                      tab === 'register' ? 'new-password' : 'current-password'
+                    }
                     required
                     minLength={6}
                     value={password}
@@ -323,6 +370,18 @@ export function AuthModal({
                     className="w-full pr-10 pl-4 py-3 min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0F5132] focus:ring-2 focus:ring-[#0F5132]/20 outline-none text-sm"
                   />
                 </div>
+
+                <label className="flex items-center gap-2 pt-1 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    className="w-4 h-4 accent-[#0F5132] rounded cursor-pointer"
+                  />
+                  <span className="text-xs font-semibold text-slate-600">
+                    تذكر رقم الموبايل وكلمة المرور في المرات القادمة
+                  </span>
+                </label>
               </div>
             )}
 

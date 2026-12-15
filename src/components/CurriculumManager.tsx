@@ -274,8 +274,12 @@ export function CurriculumManager({
   const handleSaveLesson = async (e: FormEvent) => {
     e.preventDefault()
     if (!supabase) return
-    if (!lessonTitle.trim() || !lessonQuran.trim()) {
-      showToast('يرجى إدخال عنوان الدرس والآيات القرآنية', 'warning')
+    if (!lessonTitle.trim()) {
+      showToast('يرجى إدخال عنوان الدرس', 'warning')
+      return
+    }
+    if (hasAssignment && !lessonQuran.trim()) {
+      showToast('يرجى إدخال الآيات القرآنية المطلوبة للواجب', 'warning')
       return
     }
 
@@ -294,7 +298,7 @@ export function CurriculumManager({
         has_assignment: hasAssignment,
         requires_recitation: hasAssignment,
         attachments,
-        quran_text: lessonQuran.trim(),
+        quran_text: hasAssignment ? lessonQuran.trim() : '',
         tajweed_rules_summary: lessonRules.trim(),
       }
 
@@ -738,20 +742,6 @@ export function CurriculumManager({
 
               <div className="space-y-1">
                 <label className="block text-xs font-bold text-slate-700">
-                  الآيات القرآنية المطلوبة للتلاوة
-                </label>
-                <textarea
-                  rows={4}
-                  required
-                  value={lessonQuran}
-                  onChange={(e) => setLessonQuran(e.target.value)}
-                  placeholder="اكتب الآيات بالتشكيل..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-base font-quran leading-loose"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-700">
                   ملخص أحكام التجويد
                 </label>
                 <textarea
@@ -772,7 +762,7 @@ export function CurriculumManager({
                       تفعيل واجب / تسجيل تلاوة لهذا الدرس
                     </p>
                     <p className="text-[11px] text-slate-500">
-                      عند التفعيل يظهر مسجل الصوت للطلاب في هذا الدرس؛ وعند الإلغاء يختفي تماماً
+                      عند الإلغاء يختفي مستطيل الآيات المطلوبة ومسجل الصوت تماماً من صفحة الطالب
                     </p>
                   </div>
                 </div>
@@ -783,6 +773,22 @@ export function CurriculumManager({
                   className="w-5 h-5 accent-[#0F5132] rounded cursor-pointer shrink-0"
                 />
               </label>
+
+              {hasAssignment && (
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-slate-700">
+                    الآيات القرآنية المطلوبة للواجب
+                  </label>
+                  <textarea
+                    rows={4}
+                    required
+                    value={lessonQuran}
+                    onChange={(e) => setLessonQuran(e.target.value)}
+                    placeholder="اكتب الآيات بالتشكيل..."
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-base font-quran leading-loose"
+                  />
+                </div>
+              )}
 
               {/* Lesson Attachments (PDF / Image / Link) */}
               <div className="rounded-2xl bg-[#FAF8F5] border border-slate-200 p-4 space-y-3">

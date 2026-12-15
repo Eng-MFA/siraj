@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  ArrowLeft,
   ArrowRight,
   Bell,
   BellRing,
@@ -8,7 +9,6 @@ import {
   ExternalLink,
   FileText,
   FolderOpen,
-  Image as ImageIcon,
   Layers,
   Lock,
   LogIn,
@@ -42,6 +42,7 @@ interface LessonViewProps {
   currentUser: Profile | null
   isLoadingLessons: boolean
   announcementRefreshKey: number
+  homeResetKey?: number
   focusedLessonId?: string | null
   onClearFocusedLesson?: () => void
   onSaveLessonProgress: (
@@ -63,6 +64,7 @@ export function LessonView({
   currentUser,
   isLoadingLessons,
   announcementRefreshKey,
+  homeResetKey = 0,
   focusedLessonId,
   onClearFocusedLesson,
   onSaveLessonProgress,
@@ -75,6 +77,14 @@ export function LessonView({
   const [selectedLessonId, setSelectedLessonId] = useState<string | null>(null)
   const [colorCodedTajweed, setColorCodedTajweed] = useState(true)
   const [togglingSubId, setTogglingSubId] = useState<string | null>(null)
+
+  // Clicking the Siraj logo resets back to the home Chapters view
+  useEffect(() => {
+    if (homeResetKey > 0) {
+      setSelectedChapterId(null)
+      setSelectedLessonId(null)
+    }
+  }, [homeResetKey])
 
   useEffect(() => {
     if (!focusedLessonId || lessons.length === 0) return
@@ -130,16 +140,29 @@ export function LessonView({
     currentUser?.role === 'supervisor' ||
     currentUser?.role === 'admin'
 
+  // Strict sequential unlock: Lesson 0 is open; Lesson i opens only after EVERY previous lesson (0..i-1) is completed (70%+)
   const isLessonUnlocked = (indexInChapter: number): boolean => {
     if (isStaff || indexInChapter === 0) return true
-    const prevLesson = chapterLessons[indexInChapter - 1]
-    if (!prevLesson) return true
-    const prevProgress = lessonProgressMap[prevLesson.id]
-    if (prevProgress?.completed) return true
-    const prevSub = latestSubmissionByLesson.get(prevLesson.id)
-    if (prevSub?.status === 'approved') return true
-    return false
+    for (let i = 0; i < indexInChapter; i++) {
+      const prevLesson = chapterLessons[i]
+      if (!prevLesson) continue
+      const prevDone =
+        Boolean(lessonProgressMap[prevLesson.id]?.completed) ||
+        latestSubmissionByLesson.get(prevLesson.id)?.status === 'approved'
+      if (!prevDone) return false
+    }
+    return true
   }
+
+  const activeLessonIndex = activeLesson
+    ? chapterLessons.findIndex((l) => l.id === activeLesson.id)
+    : -1
+  const nextLessonInChapter =
+    activeLessonIndex >= 0 && activeLessonIndex + 1 < chapterLessons.length
+      ? chapterLessons[activeLessonIndex + 1]
+      : null
+  const isNextLessonUnlocked =
+    nextLessonInChapter !== null && isLessonUnlocked(activeLessonIndex + 1)
 
   const handleSubscribeClick = async (chapterId: string) => {
     if (!currentUser) {
@@ -542,13 +565,13 @@ export function LessonView({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Video & Description */}
-            <div className="lg:col-span-7 bg-white rounded-3xl border border-slate-200/90 shadow-xs p-5 sm:p-6 space-y-4">
+          {/* 1. Video / Audio Dual Player Card */}
+          <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-5 sm:p-6 space-y-5">
+            <div className="flex items-start justify-between flex-wrap gap-3">
               <div className="space-y-2">
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-[#0F5132] text-xs font-bold border border-emerald-200">
                   <Sparkles className="w-3.5 h-3.5 text-[#C59B27]" />
-                  المستوى {activeLesson.level_order}
+                  الدرس {activeLesson.order_index || activeLesson.level_order}
                 </div>
                 <h1 className="text-xl sm:text-2xl font-extrabold text-[#1E293B] leading-snug">
                   {activeLesson.title}
@@ -560,101 +583,58 @@ export function LessonView({
                 )}
               </div>
 
-              <DualMediaPlayer
-                lessonId={activeLesson.id}
-                title={activeLesson.title}
-                videoUrl={activeLesson.video_url}
-                audioUrl={activeLesson.audio_url}
-                initialProgress={
-                  lessonProgressMap[activeLesson.id]?.progress_percent ?? 0
-                }
-                initialCompleted={
-                  lessonProgressMap[activeLesson.id]?.completed ?? false
-                }
-                onProgressChange={(pct, done) => {
-                  if (currentUser) {
-                    void onSaveLessonProgress(activeLesson.id, pct, done)
-                  }
-                }}
-              />
+              {nextLessonInChapter && isNextLessonUnlocked && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedLessonId(nextLessonInChapter.id)}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#0F5132] text-white font-bold text-xs sm:text-sm hover:bg-[#145A32] transition-colors shadow-xs shrink-0"
+                >
+                  <span>الدرس التالي</span>
+                  <ArrowLeft className="w-4 h-4 text-[#FDE68A]" />
+                </button>
+              )}
             </div>
 
-            {/* Concise Tajweed Rules Card */}
-            <div className="lg:col-span-5 bg-white rounded-3xl border border-[#C59B27]/40 shadow-xs p-5 sm:p-6 flex flex-col justify-between space-y-4">
-              <div className="space-y-3">
-                <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+            <DualMediaPlayer
+              lessonId={activeLesson.id}
+              title={activeLesson.title}
+              videoUrl={activeLesson.video_url}
+              audioUrl={activeLesson.audio_url}
+              initialProgress={
+                lessonProgressMap[activeLesson.id]?.progress_percent ?? 0
+              }
+              initialCompleted={
+                lessonProgressMap[activeLesson.id]?.completed ?? false
+              }
+              onProgressChange={(pct, done) => {
+                if (currentUser) {
+                  void onSaveLessonProgress(activeLesson.id, pct, done)
+                }
+              }}
+            />
+
+            {/* 2. Summary & Attachments DIRECTLY underneath the Video / Audio */}
+            {activeLesson.tajweed_rules_summary && (
+              <div className="pt-4 border-t border-slate-100 space-y-3">
+                <div className="flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-[#C59B27]" />
                   <h3 className="font-bold text-base text-[#0F5132]">
                     ملخص أحكام التجويد في هذا الدرس
                   </h3>
                 </div>
                 <div className="text-sm text-slate-700 leading-loose whitespace-pre-line bg-[#FAF8F5] rounded-2xl p-4 border border-slate-200/70">
-                  {activeLesson.tajweed_rules_summary ||
-                    'راجع الشرح وتدرّب على النطق الصحيح.'}
+                  {activeLesson.tajweed_rules_summary}
                 </div>
-              </div>
-
-              <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200/80 p-3.5 text-xs text-[#0F5132] leading-relaxed">
-                <strong>نصيحة للتلاوة:</strong> استمع جيداً لأحكام الغنة والمدود قبل
-                التسجيل، ثم سجّل الآيات بصوت واضح وهادئ.
-              </div>
-            </div>
-          </div>
-
-          {/* Quranic Recitation Box */}
-          <div className="bg-white rounded-3xl border-2 border-[#C59B27]/45 shadow-sm p-5 sm:p-8 space-y-5">
-            <div className="flex items-center justify-between flex-wrap gap-3 border-b border-slate-100 pb-4">
-              <div>
-                <h3 className="font-bold text-lg text-[#0F5132]">
-                  مقطع التلاوة المطلوب للتطبيق
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  اقرأ الآيات الكريمة التالية مراعياً أحكام الدرس
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setColorCodedTajweed((v) => !v)}
-                className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold border transition-colors ${
-                  colorCodedTajweed
-                    ? 'bg-emerald-50 text-[#0F5132] border-emerald-300'
-                    : 'bg-slate-50 text-slate-600 border-slate-200'
-                }`}
-              >
-                <Palette className="w-4 h-4 text-[#C59B27]" />
-                {colorCodedTajweed ? 'إخفاء ألوان التجويد' : 'إظهار ألوان التجويد'}
-              </button>
-            </div>
-
-            {colorCodedTajweed && (
-              <div className="flex flex-wrap items-center gap-3 text-[11px] bg-[#FAF8F5] px-4 py-2.5 rounded-xl border border-slate-200/70">
-                <span className="font-bold text-slate-600">دليل الألوان:</span>
-                <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
-                  غنة مشددة (نّ / مّ)
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-amber-700 font-semibold">
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-600" />
-                  حروف المد
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-sky-700 font-semibold">
-                  <span className="w-2.5 h-2.5 rounded-full bg-sky-600" />
-                  قلقلة (قطب جد)
-                </span>
               </div>
             )}
 
-            <div className="bg-[#FAF8F5] rounded-2xl border border-[#C59B27]/25 p-5 sm:p-8 font-quran text-2xl sm:text-3xl leading-[2.5] text-[#1E293B] text-justify">
-              {renderTajweedQuranText(activeLesson.quran_text, colorCodedTajweed)}
-            </div>
-
-            {/* Lesson Attachments (PDF / Images / Links) */}
             {activeLesson.attachments && activeLesson.attachments.length > 0 && (
-              <div className="pt-2 space-y-3 border-t border-slate-100">
+              <div className="pt-4 border-t border-slate-100 space-y-3">
                 <div className="flex items-center gap-2 text-sm font-bold text-[#0F5132]">
                   <Paperclip className="w-4 h-4 text-[#C59B27]" />
-                  <span>ملحقات ومصادر الدرس ({activeLesson.attachments.length})</span>
+                  <span>
+                    ملحقات ومصادر الدرس ({activeLesson.attachments.length})
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -679,7 +659,6 @@ export function LessonView({
                           />
                         ) : (
                           <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
-                            <ImageIcon className="w-5 h-5 hidden" />
                             <ExternalLink className="w-5 h-5" />
                           </div>
                         )}
@@ -702,9 +681,68 @@ export function LessonView({
                 </div>
               </div>
             )}
+          </div>
 
-            {/* In-Browser Voice Recorder (STRICTLY shown ONLY when has_assignment = true) */}
-            {activeLesson.has_assignment && (
+          {/* 3. Assignment Box (Quran Verses + Voice Recorder) — COMPLETELY HIDDEN when has_assignment = false */}
+          {activeLesson.has_assignment && (
+            <div className="bg-white rounded-3xl border-2 border-[#C59B27]/45 shadow-sm p-5 sm:p-8 space-y-5">
+              {activeLesson.quran_text && (
+                <>
+                  <div className="flex items-center justify-between flex-wrap gap-3 border-b border-slate-100 pb-4">
+                    <div>
+                      <h3 className="font-bold text-lg text-[#0F5132]">
+                        مقطع التلاوة المطلوب للواجب
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        اقرأ الآيات الكريمة التالية مراعياً أحكام الدرس
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setColorCodedTajweed((v) => !v)}
+                      className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold border transition-colors ${
+                        colorCodedTajweed
+                          ? 'bg-emerald-50 text-[#0F5132] border-emerald-300'
+                          : 'bg-slate-50 text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      <Palette className="w-4 h-4 text-[#C59B27]" />
+                      {colorCodedTajweed
+                        ? 'إخفاء ألوان التجويد'
+                        : 'إظهار ألوان التجويد'}
+                    </button>
+                  </div>
+
+                  {colorCodedTajweed && (
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] bg-[#FAF8F5] px-4 py-2.5 rounded-xl border border-slate-200/70">
+                      <span className="font-bold text-slate-600">
+                        دليل الألوان:
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
+                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
+                        غنة مشددة (نّ / مّ)
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-amber-700 font-semibold">
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-600" />
+                        حروف المد
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-sky-700 font-semibold">
+                        <span className="w-2.5 h-2.5 rounded-full bg-sky-600" />
+                        قلقلة (قطب جد)
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="bg-[#FAF8F5] rounded-2xl border border-[#C59B27]/25 p-5 sm:p-8 font-quran text-2xl sm:text-3xl leading-[2.5] text-[#1E293B] text-justify">
+                    {renderTajweedQuranText(
+                      activeLesson.quran_text,
+                      colorCodedTajweed
+                    )}
+                  </div>
+                </>
+              )}
+
               <div className="pt-2 space-y-3">
                 <h4 className="font-bold text-base text-[#1E293B]">
                   سجّل تلاوتك وأرسلها للتصحيح
@@ -736,8 +774,8 @@ export function LessonView({
                   </div>
                 )}
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       )}
     </div>
