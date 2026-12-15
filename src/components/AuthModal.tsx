@@ -34,7 +34,8 @@ export function AuthModal({
 }: AuthModalProps) {
   const { showToast } = useToast()
   const [tab, setTab] = useState<'login' | 'register' | 'forgot'>(initialTab)
-  const [fullName, setFullName] = useState('')
+  const [firstName, setFirstName] = useState('')
+  const [secondName, setSecondName] = useState('')
   const [phone, setPhone] = useState(() => loadRememberedCredentials().phone)
   const [password, setPassword] = useState(
     () => loadRememberedCredentials().password
@@ -89,9 +90,15 @@ export function AuthModal({
       return
     }
 
-    if (tab === 'register' && fullName.trim().length < 3) {
-      setError('يرجى إدخال الاسم بالكامل (3 أحرف على الأقل)')
-      return
+    if (tab === 'register') {
+      if (firstName.trim().length < 2) {
+        setError('يرجى إدخال الاسم الأول (حرفان على الأقل)')
+        return
+      }
+      if (secondName.trim().length < 2) {
+        setError('يرجى إدخال الاسم الثاني (حرفان على الأقل)')
+        return
+      }
     }
 
     const internalEmail = phoneToSirajEmail(phoneCheck.normalized)
@@ -141,7 +148,7 @@ export function AuthModal({
           password,
           options: {
             data: {
-              full_name: fullName.trim(),
+              full_name: `${firstName.trim()} ${secondName.trim()}`,
               phone: phoneCheck.normalized,
               role: 'student',
             },
@@ -282,20 +289,41 @@ export function AuthModal({
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
             {tab === 'register' && (
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700">
-                  الاسم بالكامل
-                </label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="مثال: أحمد محمد علي"
-                    className="w-full pr-10 pl-4 py-3 min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0F5132] focus:ring-2 focus:ring-[#0F5132]/20 outline-none text-sm"
-                  />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-700">
+                    الاسم الأول *
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      value={firstName}
+                      onChange={(e) => setFirstName(e.target.value)}
+                      placeholder="مثال: أحمد"
+                      className="w-full pr-10 pl-3 py-3 min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0F5132] focus:ring-2 focus:ring-[#0F5132]/20 outline-none text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-700">
+                    الاسم الثاني *
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      value={secondName}
+                      onChange={(e) => setSecondName(e.target.value)}
+                      placeholder="مثال: محمد"
+                      className="w-full pr-10 pl-3 py-3 min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0F5132] focus:ring-2 focus:ring-[#0F5132]/20 outline-none text-sm"
+                    />
+                  </div>
                 </div>
               </div>
             )}
