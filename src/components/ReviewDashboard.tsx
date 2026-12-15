@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Award,
   BookOpen,
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  FileSpreadsheet,
   Loader2,
   MapPin,
   Megaphone,
@@ -11,15 +13,21 @@ import {
   Phone,
   Plus,
   RotateCcw,
+  Search,
   Trash2,
   UserCheck,
   UserX,
 } from 'lucide-react'
-import { supabase, uploadAudioBlob } from '../lib/supabase'
+import {
+  removeRecitationFiles,
+  supabase,
+  uploadAudioBlob,
+} from '../lib/supabase'
 import type {
   Chapter,
   Lesson,
   Profile,
+  StudentGrade,
   Submission,
   SubmissionStatus,
   TimestampComment,
@@ -62,6 +70,7 @@ function SubmissionReviewPanel({
 }: SubmissionReviewPanelProps) {
   const { showToast } = useToast()
   const [notes, setNotes] = useState(submission.teacher_notes ?? '')
+  const [score, setScore] = useState<number>(submission.score ?? 100)
   const [pinTime, setPinTime] = useState(0)
   const [pinText, setPinText] = useState('')
   const [pins, setPins] = useState<TimestampComment[]>(
@@ -102,6 +111,8 @@ function SubmissionReviewPanel({
         )
       }
 
+      const safeScore = Math.min(100, Math.max(0, Math.round(Number(score) || 0)))
+
       const { error: updateErr } = await supabase
         .from('submissions')
         .update({
@@ -111,6 +122,7 @@ function SubmissionReviewPanel({
           teacher_notes: notes.trim(),
           timestamp_comments: pins,
           teacher_audio_url: teacherAudioPath,
+          score: safeScore,
           reviewed_at: new Date().toISOString(),
         })
         .eq('id', submission.id)
@@ -118,6 +130,27 @@ function SubmissionReviewPanel({
       if (updateErr) {
         showToast(`تعذر حفظ التصحيح: ${updateErr.message}`, 'error')
         return
+      }
+
+      // Persist grade permanently in student_grades even if audio/submission is later deleted
+      if (
+        nextStatus === 'approved' ||
+        nextStatus === 'needs_revision' ||
+        nextStatus === 'supervisor_checked'
+      ) {
+        await supabase.from('student_grades').upsert(
+          {
+            student_id: submission.student_id,
+            lesson_id: submission.lesson_id,
+            score: safeScore,
+            max_score: 100,
+            status: nextStatus,
+            notes: notes.trim(),
+            graded_by: currentUser.id,
+            graded_at: new Date().toISOString(),
+          },
+          { onConflict: 'student_id,lesson_id' }
+        )
       }
 
       if (
@@ -269,17 +302,36 @@ function SubmissionReviewPanel({
         </div>
       )}
 
-      <div className="space-y-1.5">
-        <label className="block text-xs font-bold text-slate-700">
-          ملاحظات مكتوبة للطالب
-        </label>
-        <textarea
-          rows={3}
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          placeholder="اكتب توجيهاتك للطالب حول المخارج والصفات وأحكام التلاوة..."
-          className="w-full px-4 py-3 rounded-xl border border-slate-300 focus:border-[#0F5132] focus:ring-2 focus:ring-[#0F5132]/20 outline-none text-sm"
-        />
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+        <div className="sm:col-span-1 space-y-1.5">
+          <label className="block text-xs font-bold text-slate-700">
+            الدرجة (من 100)
+          </label>
+          <div className="relative">
+            <Award className="w-4 h-4 text-[#C59B27] absolute right-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="number"
+              min={0}
+              max={100}
+              value={score}
+              onChange={(e) => setScore(Number(e.target.value) || 0)}
+              className="w-full pr-9 pl-3 py-2.5 min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0F5132] outline-none text-sm font-mono font-bold text-center"
+            />
+          </div>
+        </div>
+
+        <div className="sm:col-span-3 space-y-1.5">
+          <label className="block text-xs font-bold text-slate-700">
+            ملاحظات مكتوبة للطالب
+          </label>
+          <textarea
+            rows={3}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="اكتب توجيهاتك للطالب حول المخارج والصفات وأحكام التلاوة..."
+            className="w-full px-4 py-3 rounded-xl border border-slate-300 focus:border-[#0F5132] focus:ring-2 focus:ring-[#0F5132]/20 outline-none text-sm"
+          />
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-slate-100">
@@ -342,9 +394,9 @@ export function ReviewDashboard({
   onAnnouncementChanged,
 }: ReviewDashboardProps) {
   const { showToast } = useToast()
-  const [section, setSection] = useState<'queue' | 'curriculum' | 'announcements'>(
-    'queue'
-  )
+  const [section, setSection] = useState<
+    'queue' | 'grades' | 'curriculum' | 'announcements'
+  >('queue')
   const [selectedChapterId, setSelectedChapterId] = useState<string>('all')
   const [selectedLessonId, setSelectedLessonId] = useState<string>(
     () => lessons[0]?.id ?? 'all'
@@ -354,6 +406,8 @@ export function ReviewDashboard({
   >('pending')
   const [submissions, setSubmissions] = useState<Submission[]>([])
   const [students, setStudents] = useState<Profile[]>([])
+  const [allGrades, setAllGrades] = useState<StudentGrade[]>([])
+  const [gradeSearch, setGradeSearch] = useState('')
   const [isLoading, setIsLoading] = useState(true)
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
@@ -375,8 +429,10 @@ export function ReviewDashboard({
     )
       return
     cleanupTriggeredRef.current = true
-    void supabase.rpc('cleanup_expired_audio').then(() => {
-      // Silent background lifecycle cleanup
+    void supabase.rpc('cleanup_expired_audio').then(({ data }) => {
+      if (Array.isArray(data) && data.length > 0) {
+        void removeRecitationFiles(data as string[])
+      }
     })
   }, [canManageCurriculumAndAnnouncements])
 
@@ -384,7 +440,7 @@ export function ReviewDashboard({
     if (!supabase) return
     setIsLoading(true)
 
-    const [subsRes, studentsRes] = await Promise.all([
+    const [subsRes, studentsRes, gradesRes] = await Promise.all([
       supabase
         .from('submissions')
         .select(
@@ -397,6 +453,12 @@ export function ReviewDashboard({
         .eq('role', 'student')
         .eq('is_active', true)
         .order('full_name', { ascending: true }),
+      supabase
+        .from('student_grades')
+        .select(
+          '*, student:profiles!student_id(id, full_name, phone, points), lesson:lessons!lesson_id(id, title, level_order, chapter_id), grader:profiles!graded_by(id, full_name, role)'
+        )
+        .order('graded_at', { ascending: false }),
     ])
 
     if (subsRes.error) {
@@ -407,6 +469,9 @@ export function ReviewDashboard({
 
     if (!studentsRes.error && studentsRes.data) {
       setStudents(studentsRes.data as Profile[])
+    }
+    if (!gradesRes.error && gradesRes.data) {
+      setAllGrades(gradesRes.data as unknown as StudentGrade[])
     }
     setIsLoading(false)
   }, [showToast])
@@ -497,48 +562,133 @@ export function ReviewDashboard({
 
   const currentLessonObj = lessons.find((l) => l.id === effectiveLessonId) ?? null
 
+  const filteredGrades = useMemo(() => {
+    const q = gradeSearch.trim().toLowerCase()
+    return allGrades.filter((g) => {
+      if (effectiveLessonId !== 'all' && g.lesson_id !== effectiveLessonId) {
+        return false
+      }
+      if (!q) return true
+      return (
+        (g.student?.full_name ?? '').toLowerCase().includes(q) ||
+        (g.student?.phone ?? '').toLowerCase().includes(q) ||
+        (g.lesson?.title ?? '').toLowerCase().includes(q)
+      )
+    })
+  }, [allGrades, effectiveLessonId, gradeSearch])
+
+  const exportGradesToExcel = () => {
+    if (filteredGrades.length === 0) {
+      showToast('لا توجد درجات لتصديرها حالياً', 'warning')
+      return
+    }
+    const escapeCsv = (val: string | number | null | undefined) => {
+      const str = String(val ?? '').replace(/"/g, '""')
+      return `"${str}"`
+    }
+
+    const headers = [
+      'اسم الطالب',
+      'رقم الموبايل',
+      'الباب',
+      'الدرس',
+      'الدرجة',
+      'الدرجة العظمى',
+      'التقييم',
+      'المصحح',
+      'الملاحظات',
+      'تاريخ التقييم',
+    ]
+
+    const rows = filteredGrades.map((g) => {
+      const chName =
+        chapters.find((c) => c.id === g.lesson?.chapter_id)?.title ?? 'عام'
+      return [
+        escapeCsv(g.student?.full_name),
+        escapeCsv(g.student?.phone),
+        escapeCsv(chName),
+        escapeCsv(g.lesson?.title),
+        escapeCsv(g.score),
+        escapeCsv(g.max_score),
+        escapeCsv(STATUS_META[g.status].label),
+        escapeCsv(g.grader?.full_name ?? 'الشيخ'),
+        escapeCsv(g.notes ?? ''),
+        escapeCsv(formatArabicDate(g.graded_at)),
+      ].join(',')
+    })
+
+    // UTF-8 BOM ensures Excel opens Arabic columns cleanly without encoding issues
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\n')
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `درجات_طلاب_سراج_${new Date().toISOString().slice(0, 10)}.csv`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+    showToast('تم تصدير ملف الدرجات بصيغة Excel بنجاح', 'success')
+  }
+
   return (
     <div className="space-y-6">
-      {canManageCurriculumAndAnnouncements && (
-        <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-xs w-fit">
-          <button
-            type="button"
-            onClick={() => setSection('queue')}
-            className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-colors ${
-              section === 'queue'
-                ? 'bg-[#0F5132] text-white'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <ClipboardCheck className="w-4 h-4" />
-            مراجعة وتصحيح التلاوات حسب الدرس
-          </button>
-          <button
-            type="button"
-            onClick={() => setSection('curriculum')}
-            className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-colors ${
-              section === 'curriculum'
-                ? 'bg-[#0F5132] text-white'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <BookOpen className="w-4 h-4" />
-            إدارة الأبواب والدروس
-          </button>
-          <button
-            type="button"
-            onClick={() => setSection('announcements')}
-            className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-colors ${
-              section === 'announcements'
-                ? 'bg-[#0F5132] text-white'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <Megaphone className="w-4 h-4" />
-            إدارة الإعلانات والتنويهات
-          </button>
-        </div>
-      )}
+      <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-xs w-fit">
+        <button
+          type="button"
+          onClick={() => setSection('queue')}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-colors ${
+            section === 'queue'
+              ? 'bg-[#0F5132] text-white'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <ClipboardCheck className="w-4 h-4" />
+          مراجعة وتصحيح التلاوات حسب الدرس
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSection('grades')}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-colors ${
+            section === 'grades'
+              ? 'bg-[#0F5132] text-white'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <FileSpreadsheet className="w-4 h-4" />
+          سجل الدرجات والتصدير (Excel)
+        </button>
+
+        {canManageCurriculumAndAnnouncements && (
+          <>
+            <button
+              type="button"
+              onClick={() => setSection('curriculum')}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-colors ${
+                section === 'curriculum'
+                  ? 'bg-[#0F5132] text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <BookOpen className="w-4 h-4" />
+              إدارة الأبواب والدروس
+            </button>
+            <button
+              type="button"
+              onClick={() => setSection('announcements')}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-colors ${
+                section === 'announcements'
+                  ? 'bg-[#0F5132] text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Megaphone className="w-4 h-4" />
+              إدارة الإعلانات والتنويهات
+            </button>
+          </>
+        )}
+      </div>
 
       {section === 'announcements' && canManageCurriculumAndAnnouncements ? (
         <AnnouncementsManager
@@ -552,6 +702,110 @@ export function ReviewDashboard({
           onChaptersUpdated={onChaptersUpdated}
           onLessonsUpdated={onLessonsUpdated}
         />
+      ) : section === 'grades' ? (
+        <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+              <h2 className="text-lg font-bold text-[#1E293B]">
+                سجل درجات جميع الطلاب ({filteredGrades.length})
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                جميع الدرجات محفوظة بشكل دائم ويمكن تصديرها لملف Excel بضغطة زر
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={exportGradesToExcel}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-[#0F5132] text-white font-bold text-sm hover:bg-[#145A32] transition-colors shadow-xs"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-[#FDE68A]" />
+              تصدير إلى Excel
+            </button>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-3">
+            <div className="relative flex-1 sm:max-w-xs">
+              <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={gradeSearch}
+                onChange={(e) => setGradeSearch(e.target.value)}
+                placeholder="ابحث باسم الطالب أو رقم الموبايل أو الدرس..."
+                className="w-full pr-10 pl-4 py-2.5 min-h-[44px] rounded-xl border border-slate-300 focus:border-[#0F5132] outline-none text-sm"
+              />
+            </div>
+
+            <select
+              value={effectiveLessonId}
+              onChange={(e) => setSelectedLessonId(e.target.value)}
+              className="px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 bg-[#FAF8F5] text-xs sm:text-sm font-bold"
+            >
+              <option value="all">كل الدروس</option>
+              {lessons.map((l) => (
+                <option key={l.id} value={l.id}>
+                  الدرس {l.level_order}: {l.title}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {filteredGrades.length === 0 ? (
+            <p className="text-center py-10 text-sm text-slate-500 bg-[#FAF8F5] rounded-2xl">
+              لا توجد درجات مسجلة مطابقة للبحث.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-right border-collapse min-w-[760px]">
+                <thead>
+                  <tr className="border-b border-slate-200 text-xs text-slate-500">
+                    <th className="py-3 px-3 font-bold">الطالب</th>
+                    <th className="py-3 px-3 font-bold">رقم الموبايل</th>
+                    <th className="py-3 px-3 font-bold">الدرس</th>
+                    <th className="py-3 px-3 font-bold">الدرجة</th>
+                    <th className="py-3 px-3 font-bold">التقييم</th>
+                    <th className="py-3 px-3 font-bold">المصحح</th>
+                    <th className="py-3 px-3 font-bold">التاريخ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {filteredGrades.map((g) => {
+                    const meta = STATUS_META[g.status]
+                    return (
+                      <tr key={g.id} className="hover:bg-[#FAF8F5]/70">
+                        <td className="py-3 px-3 font-bold text-[#1E293B]">
+                          {g.student?.full_name || 'طالب'}
+                        </td>
+                        <td className="py-3 px-3 font-mono text-xs text-slate-600">
+                          <span dir="ltr">{g.student?.phone}</span>
+                        </td>
+                        <td className="py-3 px-3 text-xs font-semibold text-slate-700">
+                          {g.lesson?.title || 'درس'}
+                        </td>
+                        <td className="py-3 px-3 font-mono font-extrabold text-[#0F5132]">
+                          {g.score} / {g.max_score}
+                        </td>
+                        <td className="py-3 px-3">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${meta.badgeClass}`}
+                          >
+                            {meta.label}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-xs text-slate-600">
+                          {g.grader?.full_name || 'الشيخ'}
+                        </td>
+                        <td className="py-3 px-3 text-xs text-slate-500">
+                          {formatArabicDate(g.graded_at)}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       ) : (
         <div className="space-y-6">
           {/* Chapter & Lesson Selector Header */}

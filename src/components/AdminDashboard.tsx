@@ -24,7 +24,11 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { createEphemeralSupabaseClient, supabase } from '../lib/supabase'
+import {
+  createEphemeralSupabaseClient,
+  removeRecitationFiles,
+  supabase,
+} from '../lib/supabase'
 import type {
   AppNotification,
   Chapter,
@@ -120,8 +124,10 @@ export function AdminDashboard({
   useEffect(() => {
     if (cleanupTriggeredRef.current || !supabase) return
     cleanupTriggeredRef.current = true
-    void supabase.rpc('cleanup_expired_audio').then(() => {
-      // Silent background lifecycle cleanup
+    void supabase.rpc('cleanup_expired_audio').then(({ data }) => {
+      if (Array.isArray(data) && data.length > 0) {
+        void removeRecitationFiles(data as string[])
+      }
     })
   }, [])
 
@@ -389,12 +395,15 @@ export function AdminDashboard({
     if (!supabase || !deleteTargetUser) return
     setIsDeletingUser(true)
     try {
-      const { error } = await supabase.rpc('admin_delete_user', {
+      const { data, error } = await supabase.rpc('admin_delete_user', {
         p_target_user_id: deleteTargetUser.id,
       })
       if (error) {
         showToast(`تعذر حذف الحساب: ${error.message}`, 'error')
         return
+      }
+      if (Array.isArray(data) && data.length > 0) {
+        await removeRecitationFiles(data as string[])
       }
       showToast(`تم حذف حساب «${deleteTargetUser.full_name}» وجميع بياناته`, 'info')
       setDeleteTargetUser(null)
@@ -408,12 +417,15 @@ export function AdminDashboard({
     if (!supabase) return
     setDeletingSubId(submissionId)
     try {
-      const { error } = await supabase.rpc('admin_delete_submission', {
+      const { data, error } = await supabase.rpc('admin_delete_submission', {
         p_submission_id: submissionId,
       })
       if (error) {
         showToast(`تعذر حذف التسجيل: ${error.message}`, 'error')
         return
+      }
+      if (Array.isArray(data) && data.length > 0) {
+        await removeRecitationFiles(data as string[])
       }
       showToast('تم حذف التسجيل الصوتي وسجله نهائياً', 'info')
       await fetchAllSubmissions()
@@ -431,8 +443,12 @@ export function AdminDashboard({
         showToast(`تعذر تشغيل التنظيف: ${error.message}`, 'error')
         return
       }
+      const paths = Array.isArray(data) ? (data as string[]) : []
+      if (paths.length > 0) {
+        await removeRecitationFiles(paths)
+      }
       showToast(
-        `تم فحص وتنظيف التسجيلات المنتهية (+١٥ يوماً): ${Number(data ?? 0)} سجل`,
+        `تم فحص وتنظيف التسجيلات المنتهية (+١٥ يوماً): ${paths.length} ملف صوتي`,
         'success'
       )
       await fetchAllSubmissions()

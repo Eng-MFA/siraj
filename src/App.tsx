@@ -26,6 +26,7 @@ import type {
   Chapter,
   Lesson,
   Profile,
+  StudentGrade,
   Submission,
 } from './types/database'
 import { ROLE_META } from './utils/formatters'
@@ -53,6 +54,7 @@ function SirajPlatform() {
   const [subscribedChapterIds, setSubscribedChapterIds] = useState<string[]>([])
   const [isLoadingLessons, setIsLoadingLessons] = useState(true)
   const [mySubmissions, setMySubmissions] = useState<Submission[]>([])
+  const [myGrades, setMyGrades] = useState<StudentGrade[]>([])
   const [isLoadingSubmissions, setIsLoadingSubmissions] = useState(false)
   const [activeView, setActiveView] = useState<ActiveView>('lessons')
   const [announcementRefreshKey, setAnnouncementRefreshKey] = useState(0)
@@ -105,16 +107,28 @@ function SirajPlatform() {
   const fetchMySubmissions = useCallback(async (userId: string) => {
     if (!supabase) return
     setIsLoadingSubmissions(true)
-    const { data, error } = await supabase
-      .from('submissions')
-      .select(
-        '*, lesson:lessons!lesson_id(id, title, level_order, chapter_id), reviewer:profiles!reviewed_by(id, full_name, role)'
-      )
-      .eq('student_id', userId)
-      .order('created_at', { ascending: false })
+    const [subsRes, gradesRes] = await Promise.all([
+      supabase
+        .from('submissions')
+        .select(
+          '*, lesson:lessons!lesson_id(id, title, level_order, chapter_id), reviewer:profiles!reviewed_by(id, full_name, role)'
+        )
+        .eq('student_id', userId)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('student_grades')
+        .select(
+          '*, lesson:lessons!lesson_id(id, title, level_order, chapter_id), grader:profiles!graded_by(id, full_name, role)'
+        )
+        .eq('student_id', userId)
+        .order('graded_at', { ascending: false }),
+    ])
 
-    if (!error && data) {
-      setMySubmissions(data as unknown as Submission[])
+    if (!subsRes.error && subsRes.data) {
+      setMySubmissions(subsRes.data as unknown as Submission[])
+    }
+    if (!gradesRes.error && gradesRes.data) {
+      setMyGrades(gradesRes.data as unknown as StudentGrade[])
     }
     setIsLoadingSubmissions(false)
   }, [])
@@ -504,6 +518,7 @@ function SirajPlatform() {
                 currentUser={profile}
                 lessons={lessons}
                 submissions={mySubmissions}
+                grades={myGrades}
                 isLoading={isLoadingSubmissions}
                 announcementRefreshKey={announcementRefreshKey}
                 onGoToLessons={() => setActiveView('lessons')}

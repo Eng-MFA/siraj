@@ -2,15 +2,28 @@ import { useState, type ChangeEvent, type FormEvent } from 'react'
 import {
   BookOpen,
   Edit3,
+  FileText,
   ImagePlus,
   Layers,
+  Link2,
   Loader2,
+  Mic,
+  Paperclip,
   Plus,
   Trash2,
   X,
 } from 'lucide-react'
-import { supabase, uploadCoverImage } from '../lib/supabase'
-import type { Chapter, Lesson } from '../types/database'
+import {
+  supabase,
+  uploadCoverImage,
+  uploadLessonAttachment,
+} from '../lib/supabase'
+import type {
+  Chapter,
+  Lesson,
+  LessonAttachment,
+  LessonAttachmentType,
+} from '../types/database'
 import { useToast } from './ToastProvider'
 
 interface CurriculumManagerProps {
@@ -50,6 +63,12 @@ export function CurriculumManager({
   const [lessonThumb, setLessonThumb] = useState('')
   const [lessonQuran, setLessonQuran] = useState('')
   const [lessonRules, setLessonRules] = useState('')
+  const [requiresRecitation, setRequiresRecitation] = useState(true)
+  const [attachments, setAttachments] = useState<LessonAttachment[]>([])
+  const [attType, setAttType] = useState<LessonAttachmentType>('pdf')
+  const [attTitle, setAttTitle] = useState('')
+  const [attUrl, setAttUrl] = useState('')
+  const [isUploadingAtt, setIsUploadingAtt] = useState(false)
   const [isUploadingLessonImg, setIsUploadingLessonImg] = useState(false)
   const [isSavingLesson, setIsSavingLesson] = useState(false)
 
@@ -176,6 +195,10 @@ export function CurriculumManager({
     setLessonThumb('')
     setLessonQuran('')
     setLessonRules('')
+    setRequiresRecitation(true)
+    setAttachments([])
+    setAttTitle('')
+    setAttUrl('')
   }
 
   const startEditLesson = (lesson: Lesson) => {
@@ -189,6 +212,60 @@ export function CurriculumManager({
     setLessonThumb(lesson.thumbnail_url ?? '')
     setLessonQuran(lesson.quran_text)
     setLessonRules(lesson.tajweed_rules_summary)
+    setRequiresRecitation(lesson.requires_recitation ?? true)
+    setAttachments(lesson.attachments ?? [])
+  }
+
+  const handleUploadAttachmentFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+
+    setIsUploadingAtt(true)
+    try {
+      const publicUrl = await uploadLessonAttachment(file)
+      const isPdf =
+        file.type === 'application/pdf' ||
+        file.name.toLowerCase().endsWith('.pdf')
+      const detectedType: LessonAttachmentType = isPdf ? 'pdf' : 'image'
+      const newAtt: LessonAttachment = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: attTitle.trim() || file.name,
+        type: detectedType,
+        url: publicUrl,
+      }
+      setAttachments((prev) => [...prev, newAtt])
+      setAttTitle('')
+      setAttUrl('')
+      showToast('تم رفع الملحق وإضافته للدرس', 'success')
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'تعذر رفع الملحق',
+        'error'
+      )
+    } finally {
+      setIsUploadingAtt(false)
+    }
+  }
+
+  const handleAddUrlAttachment = () => {
+    if (!attTitle.trim() || !attUrl.trim()) {
+      showToast('يرجى إدخال عنوان الملحق والرابط', 'warning')
+      return
+    }
+    const newAtt: LessonAttachment = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: attTitle.trim(),
+      type: attType,
+      url: attUrl.trim(),
+    }
+    setAttachments((prev) => [...prev, newAtt])
+    setAttTitle('')
+    setAttUrl('')
+  }
+
+  const handleRemoveAttachment = (attId: string) => {
+    setAttachments((prev) => prev.filter((a) => a.id !== attId))
   }
 
   const handleSaveLesson = async (e: FormEvent) => {
@@ -208,6 +285,8 @@ export function CurriculumManager({
         description: lessonDesc.trim(),
         video_url: lessonVideo.trim() || null,
         thumbnail_url: lessonThumb.trim() || null,
+        requires_recitation: requiresRecitation,
+        attachments,
         quran_text: lessonQuran.trim(),
         tajweed_rules_summary: lessonRules.trim(),
       }
@@ -659,6 +738,131 @@ export function CurriculumManager({
                   placeholder="نقاط واضحة تشرح أحكام الدرس..."
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
                 />
+              </div>
+
+              {/* Requires Recitation Toggle */}
+              <label className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#FAF8F5] border border-slate-200 cursor-pointer">
+                <div className="flex items-center gap-2.5">
+                  <Mic className="w-4 h-4 text-[#0F5132]" />
+                  <div>
+                    <p className="text-xs sm:text-sm font-bold text-[#1E293B]">
+                      يتطلب تسجيل تلاوة صوتية (واجب)
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      إذا ألغيت التفعيل، لن يظهر زر تسجيل الصوت للطلاب في هذا الدرس
+                    </p>
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={requiresRecitation}
+                  onChange={(e) => setRequiresRecitation(e.target.checked)}
+                  className="w-5 h-5 accent-[#0F5132] rounded cursor-pointer shrink-0"
+                />
+              </label>
+
+              {/* Lesson Attachments (PDF / Image / Link) */}
+              <div className="rounded-2xl bg-[#FAF8F5] border border-slate-200 p-4 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#0F5132]">
+                  <Paperclip className="w-4 h-4 text-[#C59B27]" />
+                  <span>ملحقات الدرس (PDF / صور / روابط إضافية)</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <select
+                    value={attType}
+                    onChange={(e) =>
+                      setAttType(e.target.value as LessonAttachmentType)
+                    }
+                    className="px-3 py-2 min-h-[40px] rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                  >
+                    <option value="pdf">ملف PDF</option>
+                    <option value="image">صورة</option>
+                    <option value="link">رابط إضافي</option>
+                  </select>
+
+                  <input
+                    type="text"
+                    value={attTitle}
+                    onChange={(e) => setAttTitle(e.target.value)}
+                    placeholder="اسم الملحق (مثال: ملخص PDF)"
+                    className="sm:col-span-2 px-3 py-2 min-h-[40px] rounded-xl border border-slate-300 bg-white text-xs"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {attType !== 'link' && (
+                    <label className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-amber-50 border border-[#C59B27]/60 text-[#8B6914] text-xs font-bold cursor-pointer hover:bg-amber-100">
+                      {isUploadingAtt ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <FileText className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {isUploadingAtt
+                          ? 'جاري الرفع...'
+                          : attType === 'pdf'
+                            ? 'رفع ملف PDF من الجهاز'
+                            : 'رفع صورة من الجهاز'}
+                      </span>
+                      <input
+                        type="file"
+                        accept={attType === 'pdf' ? 'application/pdf' : 'image/*'}
+                        disabled={isUploadingAtt}
+                        onChange={(e) => void handleUploadAttachmentFile(e)}
+                        className="hidden"
+                      />
+                    </label>
+                  )}
+
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={attUrl}
+                    onChange={(e) => setAttUrl(e.target.value)}
+                    placeholder="أو الصق الرابط هنا https://..."
+                    className="flex-1 min-w-[160px] px-3 py-2 min-h-[40px] rounded-xl border border-slate-300 bg-white text-xs text-right"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={handleAddUrlAttachment}
+                    className="inline-flex items-center gap-1 px-3 py-2 min-h-[40px] rounded-xl bg-[#0F5132] text-white text-xs font-bold hover:bg-[#145A32]"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    إضافة
+                  </button>
+                </div>
+
+                {attachments.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    {attachments.map((att) => (
+                      <div
+                        key={att.id}
+                        className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {att.type === 'pdf' ? (
+                            <FileText className="w-4 h-4 text-rose-600 shrink-0" />
+                          ) : att.type === 'image' ? (
+                            <ImagePlus className="w-4 h-4 text-emerald-600 shrink-0" />
+                          ) : (
+                            <Link2 className="w-4 h-4 text-sky-600 shrink-0" />
+                          )}
+                          <span className="font-bold truncate">{att.title}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveAttachment(att.id)}
+                          className="text-rose-500 hover:text-rose-700 p-1"
+                          aria-label="حذف الملحق"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <button

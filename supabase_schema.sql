@@ -186,6 +186,8 @@ CREATE TABLE IF NOT EXISTS public.lessons (
   description TEXT NOT NULL DEFAULT '',
   video_url TEXT NULL,
   thumbnail_url TEXT NULL,
+  requires_recitation BOOLEAN NOT NULL DEFAULT true,
+  attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
   quran_text TEXT NOT NULL,
   tajweed_rules_summary TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -196,6 +198,10 @@ ALTER TABLE public.lessons
   ADD COLUMN IF NOT EXISTS chapter_id UUID NULL REFERENCES public.chapters(id) ON DELETE SET NULL;
 ALTER TABLE public.lessons
   ADD COLUMN IF NOT EXISTS thumbnail_url TEXT NULL;
+ALTER TABLE public.lessons
+  ADD COLUMN IF NOT EXISTS requires_recitation BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE public.lessons
+  ADD COLUMN IF NOT EXISTS attachments JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE INDEX IF NOT EXISTS idx_lessons_level_order ON public.lessons(level_order ASC);
 CREATE INDEX IF NOT EXISTS idx_lessons_chapter_id ON public.lessons(chapter_id);
@@ -277,10 +283,14 @@ CREATE TABLE IF NOT EXISTS public.submissions (
   teacher_audio_url TEXT NULL,
   teacher_notes TEXT NULL DEFAULT '',
   timestamp_comments JSONB NOT NULL DEFAULT '[]'::jsonb,
+  score INTEGER NULL,
   audio_expired BOOLEAN NOT NULL DEFAULT false,
   reviewed_at TIMESTAMPTZ NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.submissions
+  ADD COLUMN IF NOT EXISTS score INTEGER NULL;
 
 CREATE INDEX IF NOT EXISTS idx_submissions_student ON public.submissions(student_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_lesson ON public.submissions(lesson_id);
@@ -339,6 +349,70 @@ CREATE POLICY "submissions_update_supervisor"
 DROP POLICY IF EXISTS "submissions_delete_admin" ON public.submissions;
 CREATE POLICY "submissions_delete_admin"
   ON public.submissions FOR DELETE
+  TO authenticated
+  USING (
+    public.current_user_role() = 'admin'
+    AND public.current_user_is_active()
+  );
+
+-- ============================================================================
+-- 5B. PERMANENT STUDENT GRADES TABLE (Preserved even if audio/submission deleted)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.student_grades (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  student_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  lesson_id UUID NOT NULL REFERENCES public.lessons(id) ON DELETE CASCADE,
+  score INTEGER NOT NULL DEFAULT 0,
+  max_score INTEGER NOT NULL DEFAULT 100,
+  status TEXT NOT NULL DEFAULT 'approved'
+    CHECK (status IN ('approved', 'needs_revision', 'supervisor_checked')),
+  notes TEXT NULL DEFAULT '',
+  graded_by UUID NULL REFERENCES public.profiles(id) ON DELETE SET NULL,
+  graded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(student_id, lesson_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_student_grades_student ON public.student_grades(student_id);
+CREATE INDEX IF NOT EXISTS idx_student_grades_lesson ON public.student_grades(lesson_id);
+
+ALTER TABLE public.student_grades ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "student_grades_select_own_or_staff" ON public.student_grades;
+CREATE POLICY "student_grades_select_own_or_staff"
+  ON public.student_grades FOR SELECT
+  TO authenticated
+  USING (
+    student_id = auth.uid()
+    OR (
+      public.current_user_role() IN ('supervisor', 'teacher', 'admin')
+      AND public.current_user_is_active()
+    )
+  );
+
+DROP POLICY IF EXISTS "student_grades_upsert_staff" ON public.student_grades;
+CREATE POLICY "student_grades_upsert_staff"
+  ON public.student_grades FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    public.current_user_role() IN ('supervisor', 'teacher', 'admin')
+    AND public.current_user_is_active()
+  );
+
+DROP POLICY IF EXISTS "student_grades_update_staff" ON public.student_grades;
+CREATE POLICY "student_grades_update_staff"
+  ON public.student_grades FOR UPDATE
+  TO authenticated
+  USING (
+    public.current_user_role() IN ('supervisor', 'teacher', 'admin')
+    AND public.current_user_is_active()
+  )
+  WITH CHECK (
+    public.current_user_role() IN ('supervisor', 'teacher', 'admin')
+  );
+
+DROP POLICY IF EXISTS "student_grades_delete_admin" ON public.student_grades;
+CREATE POLICY "student_grades_delete_admin"
+  ON public.student_grades FOR DELETE
   TO authenticated
   USING (
     public.current_user_role() = 'admin'
@@ -685,14 +759,16 @@ $$;
 REVOKE ALL ON FUNCTION public.admin_reset_user_password(UUID, TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.admin_reset_user_password(UUID, TEXT) TO authenticated;
 
--- Callable ONLY by Admin to permanently delete a user account (auth + profile + storage audio)
+-- Callable ONLY by Admin to permanently delete a user account (auth + profile)
+-- Returns audio storage paths so the client deletes them via Supabase Storage API
+DROP FUNCTION IF EXISTS public.admin_delete_user(UUID);
 CREATE OR REPLACE FUNCTION public.admin_delete_user(
   p_target_user_id UUID
 )
-RETURNS BOOLEAN
+RETURNS TEXT[]
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, auth, storage
+SET search_path = public, auth
 AS $$
 DECLARE
   v_caller_role TEXT;
@@ -714,7 +790,6 @@ BEGIN
     RAISE EXCEPTION 'لا يمكنك حذف حسابك الشخصي أثناء تسجيل الدخول';
   END IF;
 
-  -- Clean up any audio files belonging to this user's submissions
   WITH paths AS (
     SELECT regexp_replace(audio_url, '^.*/recitations/', '') AS obj_name
     FROM public.submissions
@@ -726,13 +801,7 @@ BEGIN
     WHERE student_id = p_target_user_id
       AND teacher_audio_url IS NOT NULL AND teacher_audio_url <> ''
   )
-  SELECT ARRAY_AGG(obj_name) INTO v_object_paths FROM paths;
-
-  IF v_object_paths IS NOT NULL AND array_length(v_object_paths, 1) > 0 THEN
-    DELETE FROM storage.objects
-    WHERE bucket_id = 'recitations'
-      AND name = ANY(v_object_paths);
-  END IF;
+  SELECT COALESCE(ARRAY_AGG(obj_name), ARRAY[]::TEXT[]) INTO v_object_paths FROM paths;
 
   DELETE FROM auth.users WHERE id = p_target_user_id;
 
@@ -740,21 +809,23 @@ BEGIN
     DELETE FROM public.profiles WHERE id = p_target_user_id;
   END IF;
 
-  RETURN true;
+  RETURN COALESCE(v_object_paths, ARRAY[]::TEXT[]);
 END;
 $$;
 
 REVOKE ALL ON FUNCTION public.admin_delete_user(UUID) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.admin_delete_user(UUID) TO authenticated;
 
--- Callable ONLY by Admin to delete a specific submission and its audio files
+-- Callable ONLY by Admin to delete a specific submission
+-- Returns audio storage paths so the client deletes them via Supabase Storage API
+DROP FUNCTION IF EXISTS public.admin_delete_submission(UUID);
 CREATE OR REPLACE FUNCTION public.admin_delete_submission(
   p_submission_id UUID
 )
-RETURNS BOOLEAN
+RETURNS TEXT[]
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, storage
+SET search_path = public
 AS $$
 DECLARE
   v_caller_role TEXT;
@@ -778,7 +849,7 @@ BEGIN
   WHERE id = p_submission_id;
 
   IF v_sub.id IS NULL THEN
-    RETURN false;
+    RETURN ARRAY[]::TEXT[];
   END IF;
 
   IF v_sub.audio_url IS NOT NULL AND v_sub.audio_url <> '' THEN
@@ -788,14 +859,8 @@ BEGIN
     v_paths := array_append(v_paths, regexp_replace(v_sub.teacher_audio_url, '^.*/recitations/', ''));
   END IF;
 
-  IF array_length(v_paths, 1) > 0 THEN
-    DELETE FROM storage.objects
-    WHERE bucket_id = 'recitations'
-      AND name = ANY(v_paths);
-  END IF;
-
   DELETE FROM public.submissions WHERE id = p_submission_id;
-  RETURN true;
+  RETURN v_paths;
 END;
 $$;
 
@@ -853,7 +918,7 @@ CREATE POLICY "recitations_delete_admin"
   TO authenticated
   USING (
     bucket_id = 'recitations'
-    AND public.current_user_role() = 'admin'
+    AND public.current_user_role() IN ('teacher', 'admin')
   );
 
 -- Public storage bucket for Chapter & Lesson cover images
@@ -906,18 +971,58 @@ CREATE POLICY "covers_delete_staff"
     AND public.current_user_is_active()
   );
 
+-- Public storage bucket for Lesson Attachments (PDFs & Images)
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'lesson_materials',
+  'lesson_materials',
+  true,
+  15728640,
+  ARRAY['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/gif']
+)
+ON CONFLICT (id) DO UPDATE
+  SET public = true,
+      file_size_limit = EXCLUDED.file_size_limit,
+      allowed_mime_types = EXCLUDED.allowed_mime_types;
+
+DROP POLICY IF EXISTS "lesson_materials_select_all" ON storage.objects;
+CREATE POLICY "lesson_materials_select_all"
+  ON storage.objects FOR SELECT
+  TO anon, authenticated
+  USING (bucket_id = 'lesson_materials');
+
+DROP POLICY IF EXISTS "lesson_materials_insert_staff" ON storage.objects;
+CREATE POLICY "lesson_materials_insert_staff"
+  ON storage.objects FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    bucket_id = 'lesson_materials'
+    AND public.current_user_role() IN ('teacher', 'admin')
+    AND public.current_user_is_active()
+  );
+
+DROP POLICY IF EXISTS "lesson_materials_delete_staff" ON storage.objects;
+CREATE POLICY "lesson_materials_delete_staff"
+  ON storage.objects FOR DELETE
+  TO authenticated
+  USING (
+    bucket_id = 'lesson_materials'
+    AND public.current_user_role() IN ('teacher', 'admin')
+    AND public.current_user_is_active()
+  );
+
 -- ============================================================================
 -- 10. AUTOMATED 15-DAY AUDIO LIFECYCLE CLEANUP
 -- ============================================================================
+DROP FUNCTION IF EXISTS public.cleanup_expired_audio();
 CREATE OR REPLACE FUNCTION public.cleanup_expired_audio()
-RETURNS INTEGER
+RETURNS TEXT[]
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, storage
+SET search_path = public
 AS $$
 DECLARE
   v_caller_role TEXT;
-  v_cleaned_count INTEGER := 0;
   v_object_paths TEXT[];
 BEGIN
   IF auth.uid() IS NOT NULL THEN
@@ -944,13 +1049,7 @@ BEGIN
     FROM target_rows
     WHERE teacher_audio_url IS NOT NULL AND teacher_audio_url <> ''
   )
-  SELECT ARRAY_AGG(obj_name) INTO v_object_paths FROM paths;
-
-  IF v_object_paths IS NOT NULL AND array_length(v_object_paths, 1) > 0 THEN
-    DELETE FROM storage.objects
-    WHERE bucket_id = 'recitations'
-      AND name = ANY(v_object_paths);
-  END IF;
+  SELECT COALESCE(ARRAY_AGG(obj_name), ARRAY[]::TEXT[]) INTO v_object_paths FROM paths;
 
   UPDATE public.submissions
   SET audio_url = NULL,
@@ -961,8 +1060,7 @@ BEGIN
     AND reviewed_at IS NOT NULL
     AND reviewed_at < NOW() - INTERVAL '15 days';
 
-  GET DIAGNOSTICS v_cleaned_count = ROW_COUNT;
-  RETURN v_cleaned_count;
+  RETURN COALESCE(v_object_paths, ARRAY[]::TEXT[]);
 END;
 $$;
 

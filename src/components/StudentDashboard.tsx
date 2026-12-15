@@ -1,5 +1,5 @@
-import { Award, BookCheck, Clock, MessageSquareText, Sparkles } from 'lucide-react'
-import type { Lesson, Profile, Submission } from '../types/database'
+import { Award, BookCheck, Clock, GraduationCap, MessageSquareText, Sparkles } from 'lucide-react'
+import type { Lesson, Profile, StudentGrade, Submission } from '../types/database'
 import {
   EXPIRED_AUDIO_NOTICE,
   formatArabicDate,
@@ -14,6 +14,7 @@ interface StudentDashboardProps {
   currentUser: Profile
   lessons: Lesson[]
   submissions: Submission[]
+  grades: StudentGrade[]
   isLoading: boolean
   announcementRefreshKey: number
   onGoToLessons: () => void
@@ -23,13 +24,15 @@ export function StudentDashboard({
   currentUser,
   lessons,
   submissions,
+  grades,
   isLoading,
   announcementRefreshKey,
   onGoToLessons,
 }: StudentDashboardProps) {
-  const completedLessonsCount = new Set(
-    submissions.filter((s) => s.status === 'approved').map((s) => s.lesson_id)
-  ).size
+  const completedLessonsCount = new Set([
+    ...submissions.filter((s) => s.status === 'approved').map((s) => s.lesson_id),
+    ...grades.filter((g) => g.status === 'approved').map((g) => g.lesson_id),
+  ]).size
 
   const totalLessons = lessons.length
   const progressPct =
@@ -68,7 +71,7 @@ export function StudentDashboard({
           <div className="flex items-center justify-between flex-wrap gap-2 pt-1">
             <span className="text-xs text-slate-600 flex items-center gap-1.5">
               <BookCheck className="w-4 h-4 text-[#0F5132]" />
-              كل تلاوة معتمدة من الشيخ تمنحك +١٠ نقاط تشجيعية
+              كل تلاوة معتمدة تمنحك +١٠ نقاط تشجيعية ودرجة محفوظة دائماً
             </span>
             <button
               type="button"
@@ -100,6 +103,73 @@ export function StudentDashboard({
         </div>
       </div>
 
+      {/* Permanent Student Grades Record (Preserved even after audio/submission deletion) */}
+      <div className="bg-white rounded-3xl border border-[#C59B27]/40 shadow-xs p-5 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between flex-wrap gap-2 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2">
+            <GraduationCap className="w-5 h-5 text-[#0F5132]" />
+            <h3 className="text-lg font-bold text-[#1E293B]">
+              سجل درجاتي في الدروس ({grades.length})
+            </h3>
+          </div>
+          <span className="text-xs text-slate-500">
+            الدرجات محفوظة بشكل دائم حتى بعد حذف التسجيل الصوتي
+          </span>
+        </div>
+
+        {grades.length === 0 ? (
+          <p className="text-sm text-slate-500 py-6 text-center bg-[#FAF8F5] rounded-2xl">
+            لم تُرصد درجات لدروسك بعد.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-right border-collapse min-w-[600px]">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs text-slate-500">
+                  <th className="py-2.5 px-3 font-bold">الدرس</th>
+                  <th className="py-2.5 px-3 font-bold">الدرجة</th>
+                  <th className="py-2.5 px-3 font-bold">التقييم</th>
+                  <th className="py-2.5 px-3 font-bold">المصحح</th>
+                  <th className="py-2.5 px-3 font-bold">ملاحظات</th>
+                  <th className="py-2.5 px-3 font-bold">التاريخ</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {grades.map((g) => {
+                  const meta = STATUS_META[g.status]
+                  return (
+                    <tr key={g.id} className="hover:bg-[#FAF8F5]/70">
+                      <td className="py-3 px-3 font-bold text-[#1E293B]">
+                        {g.lesson?.title || 'درس'}
+                      </td>
+                      <td className="py-3 px-3 font-mono font-extrabold text-[#0F5132]">
+                        {g.score} / {g.max_score}
+                      </td>
+                      <td className="py-3 px-3">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${meta.badgeClass}`}
+                        >
+                          {meta.label}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-xs text-slate-600">
+                        {g.grader?.full_name || 'الشيخ'}
+                      </td>
+                      <td className="py-3 px-3 text-xs text-slate-600 max-w-[220px]">
+                        {g.notes || '—'}
+                      </td>
+                      <td className="py-3 px-3 text-xs text-slate-500">
+                        {formatArabicDate(g.graded_at)}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
       {/* Submissions List */}
       <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-5">
         <div className="flex items-center justify-between flex-wrap gap-2 border-b border-slate-100 pb-4">
@@ -117,14 +187,14 @@ export function StudentDashboard({
         ) : submissions.length === 0 ? (
           <div className="text-center py-10 space-y-3 bg-[#FAF8F5] rounded-2xl border border-dashed border-slate-300">
             <p className="text-sm font-semibold text-slate-600">
-              لم ترسل أي تلاوات بعد.
+              لا توجد تسجيلات صوتية حالياً.
             </p>
             <button
               type="button"
               onClick={onGoToLessons}
               className="inline-flex items-center justify-center px-5 py-2.5 min-h-[44px] rounded-xl bg-[#0F5132] text-white text-sm font-bold hover:bg-[#145A32] transition-colors"
             >
-              ابدأ بالدرس الأول وسجّل تلاوتك
+              تصفح الدروس وسجّل تلاوتك
             </button>
           </div>
         ) : (
@@ -149,6 +219,7 @@ export function StudentDashboard({
                       <p className="text-xs text-slate-500">
                         أُرسلت في {formatArabicDate(sub.created_at)} • المدة{' '}
                         {formatDuration(sub.duration_seconds)}
+                        {sub.score !== null && ` • الدرجة: ${sub.score}/100`}
                       </p>
                     </div>
 
@@ -160,7 +231,6 @@ export function StudentDashboard({
                     </span>
                   </div>
 
-                  {/* Audio section or 15-day expired badge */}
                   {sub.audio_expired ? (
                     <div className="flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-[#FAF8F5] border border-slate-200 text-xs sm:text-sm text-slate-600 font-medium">
                       <Clock className="w-4 h-4 text-[#C59B27] shrink-0" />
@@ -188,7 +258,6 @@ export function StudentDashboard({
                     </div>
                   )}
 
-                  {/* Preserved written feedback & timestamped notes (even after audio expiry) */}
                   {(sub.teacher_notes ||
                     (sub.audio_expired &&
                       (sub.timestamp_comments?.length ?? 0) > 0)) && (

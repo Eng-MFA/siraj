@@ -5,10 +5,14 @@ import {
   BellRing,
   BookOpen,
   CheckCircle2,
+  ExternalLink,
+  FileText,
   FolderOpen,
+  Image as ImageIcon,
   Layers,
   LogIn,
   Palette,
+  Paperclip,
   PlayCircle,
   Sparkles,
   Video,
@@ -400,13 +404,19 @@ export function LessonView({
                         الدرس {lesson.level_order}
                       </span>
 
-                      {statusMeta && (
+                      {statusMeta ? (
                         <span
                           className={`absolute top-3 left-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border shadow-xs ${statusMeta.badgeClass}`}
                         >
                           <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotColor}`} />
                           {statusMeta.label}
                         </span>
+                      ) : (
+                        lesson.requires_recitation === false && (
+                          <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full text-[11px] font-bold bg-white/90 text-slate-700 border border-slate-200">
+                            شرح ومطالعة
+                          </span>
+                        )
                       )}
 
                       <div className="absolute bottom-3 left-3 w-10 h-10 rounded-full bg-white/90 text-[#0F5132] flex items-center justify-center shadow group-hover:scale-110 transition-transform">
@@ -570,38 +580,98 @@ export function LessonView({
               {renderTajweedQuranText(activeLesson.quran_text, colorCodedTajweed)}
             </div>
 
-            {/* In-Browser Voice Recorder */}
-            <div className="pt-2 space-y-3">
-              <h4 className="font-bold text-base text-[#1E293B]">
-                سجّل تلاوتك وأرسلها للتصحيح
-              </h4>
-
-              {currentUser ? (
-                <VoiceRecorder
-                  onSubmit={handleUploadRecitation}
-                  submitLabel="إرسال الواجب"
-                />
-              ) : (
-                <div className="rounded-2xl bg-[#FAF8F5] border border-[#C59B27]/40 p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
-                  <div className="space-y-1 text-center sm:text-right">
-                    <p className="font-bold text-sm text-[#1E293B]">
-                      سجّل دخولك لتتمكن من إرسال تلاوتك للشيخ
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      التسجيل مجاني ويتم برقم الموبايل فقط في ثوانٍ معدودة
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onOpenAuth('register')}
-                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-[#0F5132] text-white font-bold text-sm hover:bg-[#145A32] transition-colors shrink-0"
-                  >
-                    <LogIn className="w-4 h-4" />
-                    تسجيل الدخول / إنشاء حساب
-                  </button>
+            {/* Lesson Attachments (PDF / Images / Links) */}
+            {activeLesson.attachments && activeLesson.attachments.length > 0 && (
+              <div className="pt-2 space-y-3 border-t border-slate-100">
+                <div className="flex items-center gap-2 text-sm font-bold text-[#0F5132]">
+                  <Paperclip className="w-4 h-4 text-[#C59B27]" />
+                  <span>ملحقات ومصادر الدرس ({activeLesson.attachments.length})</span>
                 </div>
-              )}
-            </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {activeLesson.attachments.map((att) => (
+                    <a
+                      key={att.id}
+                      href={att.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#FAF8F5] border border-slate-200 hover:border-[#0F5132] transition-colors group"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        {att.type === 'pdf' ? (
+                          <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                            <FileText className="w-5 h-5" />
+                          </div>
+                        ) : att.type === 'image' ? (
+                          <img
+                            src={att.url}
+                            alt={att.title}
+                            className="w-10 h-10 rounded-xl object-cover border border-slate-200 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+                            <ImageIcon className="w-5 h-5 hidden" />
+                            <ExternalLink className="w-5 h-5" />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-bold text-xs sm:text-sm text-[#1E293B] truncate group-hover:text-[#0F5132]">
+                            {att.title}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {att.type === 'pdf'
+                              ? 'ملف PDF — اضغط للفتح والتحميل'
+                              : att.type === 'image'
+                                ? 'صورة توضيحية — اضغط للمعاينة'
+                                : 'رابط إضافي — اضغط للفتح'}
+                          </p>
+                        </div>
+                      </div>
+                      <ExternalLink className="w-4 h-4 text-slate-400 group-hover:text-[#0F5132] shrink-0" />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* In-Browser Voice Recorder (Only shown when lesson requires recitation) */}
+            {activeLesson.requires_recitation !== false ? (
+              <div className="pt-2 space-y-3">
+                <h4 className="font-bold text-base text-[#1E293B]">
+                  سجّل تلاوتك وأرسلها للتصحيح
+                </h4>
+
+                {currentUser ? (
+                  <VoiceRecorder
+                    onSubmit={handleUploadRecitation}
+                    submitLabel="إرسال الواجب"
+                  />
+                ) : (
+                  <div className="rounded-2xl bg-[#FAF8F5] border border-[#C59B27]/40 p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
+                    <div className="space-y-1 text-center sm:text-right">
+                      <p className="font-bold text-sm text-[#1E293B]">
+                        سجّل دخولك لتتمكن من إرسال تلاوتك للشيخ
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        التسجيل مجاني ويتم برقم الموبايل فقط في ثوانٍ معدودة
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenAuth('register')}
+                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-[#0F5132] text-white font-bold text-sm hover:bg-[#145A32] transition-colors shrink-0"
+                    >
+                      <LogIn className="w-4 h-4" />
+                      تسجيل الدخول / إنشاء حساب
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200 p-4 text-xs sm:text-sm text-[#0F5132] font-semibold">
+                هذا الدرس للشرح والمطالعة ولا يتطلب تسجيل واجب صوتي.
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -133,3 +133,52 @@ export async function uploadCoverImage(
   const { data } = supabase.storage.from('covers').getPublicUrl(filePath)
   return data.publicUrl
 }
+
+/**
+ * Deletes audio files from the 'recitations' bucket using the official Supabase Storage API.
+ */
+export async function removeRecitationFiles(
+  paths: string[] | null | undefined
+): Promise<void> {
+  if (!supabase || !Array.isArray(paths) || paths.length === 0) return
+  const cleanPaths = paths
+    .map((p) => p.replace(/^.*\/recitations\//, '').replace(/^\/+/, '').trim())
+    .filter(Boolean)
+  if (cleanPaths.length === 0) return
+  await supabase.storage.from('recitations').remove(cleanPaths)
+}
+
+/**
+ * Uploads a lesson attachment (PDF or Image) to the public 'lesson_materials' bucket.
+ */
+export async function uploadLessonAttachment(file: File): Promise<string> {
+  if (!supabase) {
+    throw new Error('عميل Supabase غير مهيأ')
+  }
+  const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+  const isImg = file.type.startsWith('image/')
+  if (!isPdf && !isImg) {
+    throw new Error('يرجى اختيار ملف PDF أو صورة صالحة')
+  }
+  if (file.size > 15 * 1024 * 1024) {
+    throw new Error('حجم المرفق يجب أن لا يتجاوز 15 ميجابايت')
+  }
+
+  const ext = file.name.split('.').pop()?.toLowerCase() || (isPdf ? 'pdf' : 'jpg')
+  const filePath = `materials/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
+
+  const { error } = await supabase.storage
+    .from('lesson_materials')
+    .upload(filePath, file, {
+      contentType: file.type || (isPdf ? 'application/pdf' : 'image/jpeg'),
+      cacheControl: '86400',
+      upsert: false,
+    })
+
+  if (error) {
+    throw new Error(`فشل رفع المرفق: ${error.message}`)
+  }
+
+  const { data } = supabase.storage.from('lesson_materials').getPublicUrl(filePath)
+  return data.publicUrl
+}

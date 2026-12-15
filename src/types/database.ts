@@ -42,6 +42,15 @@ export interface ChapterSubscription {
   created_at: string
 }
 
+export type LessonAttachmentType = 'pdf' | 'image' | 'link'
+
+export interface LessonAttachment {
+  id: string
+  title: string
+  type: LessonAttachmentType
+  url: string
+}
+
 export interface Lesson {
   id: string
   chapter_id: string | null
@@ -50,6 +59,8 @@ export interface Lesson {
   description: string
   video_url: string | null
   thumbnail_url: string | null
+  requires_recitation: boolean
+  attachments: LessonAttachment[]
   quran_text: string
   tajweed_rules_summary: string
   created_at: string
@@ -73,12 +84,28 @@ export interface Submission {
   teacher_audio_url: string | null
   teacher_notes: string | null
   timestamp_comments: TimestampComment[]
+  score: number | null
   audio_expired: boolean
   reviewed_at: string | null
   created_at: string
   student?: Pick<Profile, 'id' | 'full_name' | 'phone' | 'points'> | null
   lesson?: Pick<Lesson, 'id' | 'title' | 'level_order' | 'chapter_id'> | null
   reviewer?: Pick<Profile, 'id' | 'full_name' | 'role'> | null
+}
+
+export interface StudentGrade {
+  id: string
+  student_id: string
+  lesson_id: string
+  score: number
+  max_score: number
+  status: 'approved' | 'needs_revision' | 'supervisor_checked'
+  notes: string | null
+  graded_by: string | null
+  graded_at: string
+  student?: Pick<Profile, 'id' | 'full_name' | 'phone' | 'points'> | null
+  lesson?: Pick<Lesson, 'id' | 'title' | 'level_order' | 'chapter_id'> | null
+  grader?: Pick<Profile, 'id' | 'full_name' | 'role'> | null
 }
 
 export interface Announcement {
