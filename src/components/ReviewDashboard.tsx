@@ -7,14 +7,18 @@ import {
   Clock,
   FileSpreadsheet,
   Loader2,
+  Lock,
+  LogOut,
   MapPin,
   Megaphone,
   MessageCircle,
   Phone,
+  Play,
   Plus,
   RotateCcw,
   Search,
   Trash2,
+  Unlock,
   UserCheck,
   UserX,
 } from 'lucide-react'
@@ -55,11 +59,31 @@ interface ReviewDashboardProps {
   onAnnouncementChanged: () => void
 }
 
+const LOCK_TIMEOUT_MS = 20 * 60 * 1000 // 20 minutes auto-unlock timeout
+
+function isLockActive(lockedAt: string | null, nowTs: number): boolean {
+  if (!lockedAt) return false
+  return nowTs - new Date(lockedAt).getTime() < LOCK_TIMEOUT_MS
+}
+
+function isLockedByOther(
+  sub: Submission,
+  currentUserId: string,
+  nowTs: number
+): boolean {
+  return Boolean(
+    sub.locked_by &&
+      sub.locked_by !== currentUserId &&
+      isLockActive(sub.locked_at, nowTs)
+  )
+}
+
 interface SubmissionReviewPanelProps {
   submission: Submission
   currentUser: Profile
   isFullReviewer: boolean
   onSaved: () => Promise<void>
+  onReleaseLock: (submissionId: string) => Promise<void>
 }
 
 function SubmissionReviewPanel({
@@ -67,6 +91,7 @@ function SubmissionReviewPanel({
   currentUser,
   isFullReviewer,
   onSaved,
+  onReleaseLock,
 }: SubmissionReviewPanelProps) {
   const { showToast } = useToast()
   const [notes, setNotes] = useState(submission.teacher_notes ?? '')
@@ -123,6 +148,9 @@ function SubmissionReviewPanel({
           timestamp_comments: pins,
           teacher_audio_url: teacherAudioPath,
           score: safeScore,
+          locked_by: null,
+          locked_by_name: null,
+          locked_at: null,
           reviewed_at: new Date().toISOString(),
         })
         .eq('id', submission.id)
@@ -179,8 +207,31 @@ function SubmissionReviewPanel({
     }
   }
 
+  const isPendingLockOwnedByMe =
+    (submission.status === 'pending' ||
+      submission.status === 'supervisor_checked') &&
+    submission.locked_by === currentUser.id
+
   return (
     <div className="space-y-5">
+      {isPendingLockOwnedByMe && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-[#0F5132]">
+          <span className="inline-flex items-center gap-1.5">
+            <Unlock className="w-4 h-4 text-[#C59B27]" />
+            التسجيل محجوز لمراجعتك الآن (يُفك القفل تلقائياً بعد ٢٠ دقيقة عند عدم الإرسال)
+          </span>
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={() => void onReleaseLock(submission.id)}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-bold"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            إلغاء / ترك المراجعة
+          </button>
+        </div>
+      )}
+
       <div className="flex items-start justify-between flex-wrap gap-3 border-b border-slate-100 pb-4">
         <div>
           <h2 className="text-lg font-extrabold text-[#1E293B]">
@@ -410,6 +461,8 @@ export function ReviewDashboard({
   const [gradeSearch, setGradeSearch] = useState('')
   const [isLoading, setIsLoading] = useState(true)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [lockingSubId, setLockingSubId] = useState<string | null>(null)
+  const [nowTs, setNowTs] = useState(() => Date.now())
 
   const cleanupTriggeredRef = useRef(false)
   const canManageCurriculumAndAnnouncements =
@@ -479,6 +532,86 @@ export function ReviewDashboard({
   useEffect(() => {
     void fetchData()
   }, [fetchData])
+
+  // Periodic refresh every 25s so 20-minute timeouts & other Sheikhs' locks stay live
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setNowTs(Date.now())
+      void fetchData()
+    }, 25000)
+    return () => window.clearInterval(interval)
+  }, [fetchData])
+
+  const handleStartReview = async (sub: Submission) => {
+    if (!supabase) return
+    if (isLockedByOther(sub, currentUser.id, nowTs)) {
+      showToast(
+        `هذا التسجيل قيد المراجعة الآن بواسطة الشيخ ${sub.locked_by_name || ''}`,
+        'warning'
+      )
+      return
+    }
+
+    // For historical reviewed submissions, simply open without locking
+    if (sub.status === 'approved' || sub.status === 'needs_revision') {
+      setSelectedId(sub.id)
+      return
+    }
+
+    setLockingSubId(sub.id)
+    try {
+      const { data, error } = await supabase.rpc('acquire_submission_lock', {
+        p_submission_id: sub.id,
+      })
+
+      if (error) {
+        showToast(`تعذر حجز التسجيل للمراجعة: ${error.message}`, 'error')
+        return
+      }
+
+      const result = data as {
+        acquired: boolean
+        locked_by: string | null
+        locked_by_name: string | null
+        locked_at: string | null
+      }
+
+      if (!result?.acquired) {
+        showToast(
+          `🔒 التسجيل قيد المراجعة الآن بواسطة الشيخ ${result?.locked_by_name || ''}`,
+          'warning'
+        )
+        await fetchData()
+        return
+      }
+
+      setSubmissions((prev) =>
+        prev.map((item) =>
+          item.id === sub.id
+            ? {
+                ...item,
+                locked_by: result.locked_by,
+                locked_by_name: result.locked_by_name,
+                locked_at: result.locked_at,
+              }
+            : item
+        )
+      )
+      setSelectedId(sub.id)
+    } finally {
+      setLockingSubId(null)
+    }
+  }
+
+  const handleReleaseLock = async (submissionId: string) => {
+    if (!supabase) return
+    await supabase.rpc('release_submission_lock', {
+      p_submission_id: submissionId,
+    })
+    setSelectedId(null)
+    showToast('تم إلغاء حجز المراجعة وأصبح التسجيل متاحاً لباقي الشيوخ', 'info')
+    await fetchData()
+  }
 
   // Focus a specific submission if user clicked a notification
   useEffect(() => {
@@ -553,12 +686,17 @@ export function ReviewDashboard({
     studentViewTab === 'pending' ? pendingInLesson : historyInLesson
 
   const activeSubmission = useMemo(() => {
-    if (displayedSubmissions.length === 0) return null
-    return (
-      displayedSubmissions.find((s) => s.id === selectedId) ??
-      displayedSubmissions[0]
-    )
-  }, [displayedSubmissions, selectedId])
+    if (displayedSubmissions.length === 0 || !selectedId) return null
+    const found = displayedSubmissions.find((s) => s.id === selectedId) ?? null
+    if (!found) return null
+    if (
+      (found.status === 'pending' || found.status === 'supervisor_checked') &&
+      isLockedByOther(found, currentUser.id, nowTs)
+    ) {
+      return null
+    }
+    return found
+  }, [displayedSubmissions, selectedId, currentUser.id, nowTs])
 
   const currentLessonObj = lessons.find((l) => l.id === effectiveLessonId) ?? null
 
@@ -1005,16 +1143,26 @@ export function ReviewDashboard({
                   {displayedSubmissions.map((sub) => {
                     const isSelected = activeSubmission?.id === sub.id
                     const statusMeta = STATUS_META[sub.status]
+                    const isPendingItem =
+                      sub.status === 'pending' ||
+                      sub.status === 'supervisor_checked'
+                    const lockedOther =
+                      isPendingItem &&
+                      isLockedByOther(sub, currentUser.id, nowTs)
+                    const lockedMe =
+                      isPendingItem &&
+                      sub.locked_by === currentUser.id &&
+                      isLockActive(sub.locked_at, nowTs)
 
                     return (
-                      <button
+                      <div
                         key={sub.id}
-                        type="button"
-                        onClick={() => setSelectedId(sub.id)}
-                        className={`w-full text-right p-3.5 rounded-2xl border transition-all space-y-2 ${
-                          isSelected
-                            ? 'bg-emerald-50/70 border-[#0F5132] shadow-xs'
-                            : 'bg-[#FAF8F5]/60 border-slate-200 hover:border-[#C59B27]'
+                        className={`w-full text-right p-3.5 rounded-2xl border transition-all space-y-2.5 ${
+                          lockedOther
+                            ? 'bg-slate-100/90 border-slate-200 opacity-60 cursor-not-allowed'
+                            : isSelected
+                              ? 'bg-emerald-50/70 border-[#0F5132] shadow-xs'
+                              : 'bg-[#FAF8F5]/60 border-slate-200 hover:border-[#C59B27]'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -1046,7 +1194,40 @@ export function ReviewDashboard({
                             {formatArabicDate(sub.created_at)}
                           </span>
                         </div>
-                      </button>
+
+                        {/* Lock Status Badge & Start Review Action */}
+                        {lockedOther ? (
+                          <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-100/80 border border-amber-300 text-amber-950 text-xs font-bold">
+                            <Lock className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              🔒 قيد المراجعة الآن بواسطة الشيخ{' '}
+                              {sub.locked_by_name || 'آخر'}
+                            </span>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={lockingSubId === sub.id}
+                            onClick={() => void handleStartReview(sub)}
+                            className={`w-full inline-flex items-center justify-center gap-2 py-2 min-h-[40px] rounded-xl text-xs font-bold transition-colors ${
+                              lockedMe || isSelected
+                                ? 'bg-[#0F5132] text-white'
+                                : 'bg-white border border-[#0F5132]/40 text-[#0F5132] hover:bg-[#0F5132] hover:text-white'
+                            }`}
+                          >
+                            {lockingSubId === sub.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Play className="w-3.5 h-3.5" />
+                            )}
+                            {lockedMe
+                              ? 'متابعة التصحيح (محجوز لك)'
+                              : isPendingItem
+                                ? 'بدء التصحيح'
+                                : 'عرض تفاصيل التصحيح'}
+                          </button>
+                        )}
+                      </div>
                     )
                   })}
                 </div>
@@ -1071,7 +1252,7 @@ export function ReviewDashboard({
                 </div>
               ) : !activeSubmission ? (
                 <div className="text-center py-16 text-slate-500 text-sm">
-                  اختر تلاوة من القائمة للبدء في الاستماع والتصحيح.
+                  اضغط على «بدء التصحيح» لأي تلاوة متاحة من القائمة للبدء في الاستماع والتقييم.
                 </div>
               ) : (
                 <SubmissionReviewPanel
@@ -1079,7 +1260,11 @@ export function ReviewDashboard({
                   submission={activeSubmission}
                   currentUser={currentUser}
                   isFullReviewer={isFullReviewer}
-                  onSaved={fetchData}
+                  onSaved={async () => {
+                    setSelectedId(null)
+                    await fetchData()
+                  }}
+                  onReleaseLock={handleReleaseLock}
                 />
               )}
             </div>

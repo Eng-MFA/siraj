@@ -10,19 +10,26 @@ import {
   FolderOpen,
   Image as ImageIcon,
   Layers,
+  Lock,
   LogIn,
   Palette,
   Paperclip,
   PlayCircle,
   Sparkles,
-  Video,
 } from 'lucide-react'
 import { supabase, uploadAudioBlob } from '../lib/supabase'
-import type { Chapter, Lesson, Profile, Submission } from '../types/database'
+import type {
+  Chapter,
+  Lesson,
+  LessonProgress,
+  Profile,
+  Submission,
+} from '../types/database'
 import { STATUS_META } from '../utils/formatters'
 import { renderTajweedQuranText } from '../utils/tajweedHighlighter'
-import { getYouTubeEmbedUrl, getYouTubeThumbnailUrl } from '../utils/youtube'
+import { getYouTubeThumbnailUrl } from '../utils/youtube'
 import { AnnouncementsBanner } from './AnnouncementsBanner'
+import { DualMediaPlayer } from './DualMediaPlayer'
 import { useToast } from './ToastProvider'
 import { VoiceRecorder } from './VoiceRecorder'
 
@@ -30,12 +37,18 @@ interface LessonViewProps {
   chapters: Chapter[]
   lessons: Lesson[]
   submissions: Submission[]
+  lessonProgressMap: Record<string, LessonProgress>
   subscribedChapterIds: string[]
   currentUser: Profile | null
   isLoadingLessons: boolean
   announcementRefreshKey: number
   focusedLessonId?: string | null
   onClearFocusedLesson?: () => void
+  onSaveLessonProgress: (
+    lessonId: string,
+    progressPercent: number,
+    completed: boolean
+  ) => Promise<void>
   onToggleChapterSubscription: (chapterId: string) => Promise<void>
   onOpenAuth: (tab?: 'login' | 'register') => void
   onSubmissionCreated: () => Promise<void>
@@ -45,12 +58,14 @@ export function LessonView({
   chapters,
   lessons,
   submissions,
+  lessonProgressMap,
   subscribedChapterIds,
   currentUser,
   isLoadingLessons,
   announcementRefreshKey,
   focusedLessonId,
   onClearFocusedLesson,
+  onSaveLessonProgress,
   onToggleChapterSubscription,
   onOpenAuth,
   onSubmissionCreated,
@@ -93,8 +108,16 @@ export function LessonView({
 
   const chapterLessons = useMemo(() => {
     if (!selectedChapterId) return []
-    if (selectedChapterId === '__all__') return lessons
-    return lessons.filter((l) => l.chapter_id === selectedChapterId)
+    const list =
+      selectedChapterId === '__all__'
+        ? lessons
+        : lessons.filter((l) => l.chapter_id === selectedChapterId)
+    return list
+      .slice()
+      .sort(
+        (a, b) =>
+          (a.order_index || a.level_order) - (b.order_index || b.level_order)
+      )
   }, [lessons, selectedChapterId])
 
   const activeLesson = useMemo(() => {
@@ -102,9 +125,21 @@ export function LessonView({
     return lessons.find((l) => l.id === selectedLessonId) ?? null
   }, [lessons, selectedLessonId])
 
-  const embedUrl = activeLesson
-    ? getYouTubeEmbedUrl(activeLesson.video_url)
-    : null
+  const isStaff =
+    currentUser?.role === 'teacher' ||
+    currentUser?.role === 'supervisor' ||
+    currentUser?.role === 'admin'
+
+  const isLessonUnlocked = (indexInChapter: number): boolean => {
+    if (isStaff || indexInChapter === 0) return true
+    const prevLesson = chapterLessons[indexInChapter - 1]
+    if (!prevLesson) return true
+    const prevProgress = lessonProgressMap[prevLesson.id]
+    if (prevProgress?.completed) return true
+    const prevSub = latestSubmissionByLesson.get(prevLesson.id)
+    if (prevSub?.status === 'approved') return true
+    return false
+  }
 
   const handleSubscribeClick = async (chapterId: string) => {
     if (!currentUser) {
@@ -366,18 +401,27 @@ export function LessonView({
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {chapterLessons.map((lesson) => {
+              {chapterLessons.map((lesson, idx) => {
                 const thumbUrl =
                   lesson.thumbnail_url || getYouTubeThumbnailUrl(lesson.video_url)
                 const sub = latestSubmissionByLesson.get(lesson.id)
                 const statusMeta = sub ? STATUS_META[sub.status] : null
+                const progressRow = lessonProgressMap[lesson.id]
+                const unlocked = isLessonUnlocked(idx)
 
                 return (
                   <button
                     key={lesson.id}
                     type="button"
-                    onClick={() => setSelectedLessonId(lesson.id)}
-                    className="group bg-white rounded-3xl border border-slate-200/90 hover:border-[#0F5132] shadow-xs hover:shadow-md overflow-hidden text-right flex flex-col transition-all"
+                    disabled={!unlocked}
+                    onClick={() => {
+                      if (unlocked) setSelectedLessonId(lesson.id)
+                    }}
+                    className={`group bg-white rounded-3xl border shadow-xs overflow-hidden text-right flex flex-col transition-all ${
+                      unlocked
+                        ? 'border-slate-200/90 hover:border-[#0F5132] hover:shadow-md cursor-pointer'
+                        : 'border-slate-200 opacity-65 cursor-not-allowed'
+                    }`}
                   >
                     {/* Square/Card Thumbnail */}
                     <div className="relative aspect-square sm:aspect-[4/3] w-full bg-gradient-to-bl from-[#0F5132] to-[#145A32] overflow-hidden">
@@ -393,26 +437,36 @@ export function LessonView({
                             <BookOpen className="w-8 h-8 text-[#FDE68A]" />
                           </div>
                           <span className="font-quran text-xl text-[#FDE68A]">
-                            الدرس {lesson.level_order}
+                            الدرس {lesson.order_index || lesson.level_order}
                           </span>
                         </div>
                       )}
 
-                      {/* Overlay Play / Level Badge */}
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
+                      {/* Overlay Play / Lock / Level Badge */}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-transparent" />
                       <span className="absolute top-3 right-3 px-2.5 py-1 rounded-xl bg-[#0F5132]/90 text-[#FDE68A] text-xs font-extrabold border border-[#D4AF37]/40">
-                        الدرس {lesson.level_order}
+                        الدرس {lesson.order_index || lesson.level_order}
                       </span>
 
-                      {statusMeta ? (
+                      {!unlocked ? (
+                        <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-900/80 text-white border border-white/20">
+                          <Lock className="w-3 h-3 text-[#D4AF37]" />
+                          مغلق
+                        </span>
+                      ) : statusMeta ? (
                         <span
                           className={`absolute top-3 left-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border shadow-xs ${statusMeta.badgeClass}`}
                         >
                           <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotColor}`} />
                           {statusMeta.label}
                         </span>
+                      ) : progressRow?.completed ? (
+                        <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-[#0F5132] border border-emerald-200">
+                          <CheckCircle2 className="w-3 h-3" />
+                          مكتمل ٧٠٪+
+                        </span>
                       ) : (
-                        lesson.requires_recitation === false && (
+                        !lesson.has_assignment && (
                           <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full text-[11px] font-bold bg-white/90 text-slate-700 border border-slate-200">
                             شرح ومطالعة
                           </span>
@@ -420,7 +474,11 @@ export function LessonView({
                       )}
 
                       <div className="absolute bottom-3 left-3 w-10 h-10 rounded-full bg-white/90 text-[#0F5132] flex items-center justify-center shadow group-hover:scale-110 transition-transform">
-                        <PlayCircle className="w-6 h-6" />
+                        {unlocked ? (
+                          <PlayCircle className="w-6 h-6" />
+                        ) : (
+                          <Lock className="w-5 h-5 text-slate-500" />
+                        )}
                       </div>
                     </div>
 
@@ -436,9 +494,19 @@ export function LessonView({
                         )}
                       </div>
 
-                      <div className="pt-3 mt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-[#0F5132]">
-                        <span>افتح الدرس والتسجيل</span>
-                        {sub?.status === 'approved' && (
+                      <div className="pt-3 mt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
+                        {unlocked ? (
+                          <span className="text-[#0F5132]">
+                            {lesson.has_assignment
+                              ? 'افتح الدرس والتسجيل'
+                              : 'افتح الدرس'}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">
+                            أكمل الدرس السابق (٧٠٪) للفتح
+                          </span>
+                        )}
+                        {(sub?.status === 'approved' || progressRow?.completed) && (
                           <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                         )}
                       </div>
@@ -492,22 +560,23 @@ export function LessonView({
                 )}
               </div>
 
-              {embedUrl ? (
-                <div className="aspect-video w-full rounded-2xl overflow-hidden bg-slate-900 border border-slate-200 shadow-inner">
-                  <iframe
-                    src={embedUrl}
-                    title={activeLesson.title}
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                    className="w-full h-full"
-                  />
-                </div>
-              ) : (
-                <div className="rounded-2xl bg-[#FAF8F5] border border-dashed border-slate-300 p-6 flex items-center justify-center gap-2 text-sm text-slate-500">
-                  <Video className="w-5 h-5 text-slate-400" />
-                  <span>الشرح النصي والآيات جاهزة بالأسفل</span>
-                </div>
-              )}
+              <DualMediaPlayer
+                lessonId={activeLesson.id}
+                title={activeLesson.title}
+                videoUrl={activeLesson.video_url}
+                audioUrl={activeLesson.audio_url}
+                initialProgress={
+                  lessonProgressMap[activeLesson.id]?.progress_percent ?? 0
+                }
+                initialCompleted={
+                  lessonProgressMap[activeLesson.id]?.completed ?? false
+                }
+                onProgressChange={(pct, done) => {
+                  if (currentUser) {
+                    void onSaveLessonProgress(activeLesson.id, pct, done)
+                  }
+                }}
+              />
             </div>
 
             {/* Concise Tajweed Rules Card */}
@@ -634,8 +703,8 @@ export function LessonView({
               </div>
             )}
 
-            {/* In-Browser Voice Recorder (Only shown when lesson requires recitation) */}
-            {activeLesson.requires_recitation !== false ? (
+            {/* In-Browser Voice Recorder (STRICTLY shown ONLY when has_assignment = true) */}
+            {activeLesson.has_assignment && (
               <div className="pt-2 space-y-3">
                 <h4 className="font-bold text-base text-[#1E293B]">
                   سجّل تلاوتك وأرسلها للتصحيح
@@ -666,10 +735,6 @@ export function LessonView({
                     </button>
                   </div>
                 )}
-              </div>
-            ) : (
-              <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200 p-4 text-xs sm:text-sm text-[#0F5132] font-semibold">
-                هذا الدرس للشرح والمطالعة ولا يتطلب تسجيل واجب صوتي.
               </div>
             )}
           </div>

@@ -25,6 +25,7 @@ import type {
   AppNotification,
   Chapter,
   Lesson,
+  LessonProgress,
   Profile,
   StudentGrade,
   Submission,
@@ -55,6 +56,9 @@ function SirajPlatform() {
   const [isLoadingLessons, setIsLoadingLessons] = useState(true)
   const [mySubmissions, setMySubmissions] = useState<Submission[]>([])
   const [myGrades, setMyGrades] = useState<StudentGrade[]>([])
+  const [lessonProgressMap, setLessonProgressMap] = useState<
+    Record<string, LessonProgress>
+  >({})
   const [isLoadingSubmissions, setIsLoadingSubmissions] = useState(false)
   const [activeView, setActiveView] = useState<ActiveView>('lessons')
   const [announcementRefreshKey, setAnnouncementRefreshKey] = useState(0)
@@ -107,7 +111,7 @@ function SirajPlatform() {
   const fetchMySubmissions = useCallback(async (userId: string) => {
     if (!supabase) return
     setIsLoadingSubmissions(true)
-    const [subsRes, gradesRes] = await Promise.all([
+    const [subsRes, gradesRes, progressRes] = await Promise.all([
       supabase
         .from('submissions')
         .select(
@@ -122,6 +126,10 @@ function SirajPlatform() {
         )
         .eq('student_id', userId)
         .order('graded_at', { ascending: false }),
+      supabase
+        .from('lesson_progress')
+        .select('*')
+        .eq('user_id', userId),
     ])
 
     if (!subsRes.error && subsRes.data) {
@@ -130,8 +138,76 @@ function SirajPlatform() {
     if (!gradesRes.error && gradesRes.data) {
       setMyGrades(gradesRes.data as unknown as StudentGrade[])
     }
+    if (!progressRes.error && progressRes.data) {
+      const map: Record<string, LessonProgress> = {}
+      for (const row of progressRes.data as LessonProgress[]) {
+        map[row.lesson_id] = row
+      }
+      setLessonProgressMap(map)
+    }
     setIsLoadingSubmissions(false)
   }, [])
+
+  const recordDailyActivity = useCallback(async () => {
+    if (!supabase) return
+    const { data, error } = await supabase.rpc('record_daily_activity')
+    if (!error && typeof data === 'number') {
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              current_streak: data,
+              last_activity_date: new Date().toISOString().slice(0, 10),
+            }
+          : prev
+      )
+    }
+  }, [])
+
+  const handleSaveLessonProgress = useCallback(
+    async (lessonId: string, progressPercent: number, completed: boolean) => {
+      if (!supabase || !profile) return
+      const prevRow = lessonProgressMap[lessonId]
+      const wasCompleted = Boolean(prevRow?.completed)
+      const nextCompleted = wasCompleted || completed
+      const nextPercent = Math.max(prevRow?.progress_percent ?? 0, progressPercent)
+
+      const nowIso = new Date().toISOString()
+      const { error } = await supabase.from('lesson_progress').upsert(
+        {
+          user_id: profile.id,
+          lesson_id: lessonId,
+          progress_percent: nextPercent,
+          completed: nextCompleted,
+          updated_at: nowIso,
+        },
+        { onConflict: 'user_id,lesson_id' }
+      )
+
+      if (!error) {
+        setLessonProgressMap((prev) => ({
+          ...prev,
+          [lessonId]: {
+            id: prev[lessonId]?.id ?? lessonId,
+            user_id: profile.id,
+            lesson_id: lessonId,
+            progress_percent: nextPercent,
+            completed: nextCompleted,
+            updated_at: nowIso,
+          },
+        }))
+
+        if (nextCompleted && !wasCompleted) {
+          await recordDailyActivity()
+          showToast(
+            'أحسنت! أتممت ٧٠٪ من الدرس وتم فتح الدرس التالي وتحديث سلسلتك اليومية 🔥',
+            'success'
+          )
+        }
+      }
+    },
+    [lessonProgressMap, profile, recordDailyActivity, showToast]
+  )
 
   const loadUserSession = useCallback(async () => {
     if (!supabase) {
@@ -498,15 +574,18 @@ function SirajPlatform() {
                 chapters={chapters}
                 lessons={lessons}
                 submissions={mySubmissions}
+                lessonProgressMap={lessonProgressMap}
                 subscribedChapterIds={subscribedChapterIds}
                 currentUser={profile}
                 isLoadingLessons={isLoadingLessons}
                 announcementRefreshKey={announcementRefreshKey}
                 focusedLessonId={focusedLessonId}
                 onClearFocusedLesson={() => setFocusedLessonId(null)}
+                onSaveLessonProgress={handleSaveLessonProgress}
                 onToggleChapterSubscription={handleToggleChapterSubscription}
                 onOpenAuth={openAuth}
                 onSubmissionCreated={async () => {
+                  await recordDailyActivity()
                   if (profile) await fetchMySubmissions(profile.id)
                   setActiveView('student')
                 }}

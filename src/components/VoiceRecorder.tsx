@@ -74,6 +74,7 @@ export function VoiceRecorder({
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
+          channelCount: 1, // Mono channel to minimize file size
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
@@ -83,7 +84,7 @@ export function VoiceRecorder({
 
       const mimeType = getPreferredMimeType()
       const options: MediaRecorderOptions = {
-        audioBitsPerSecond: 32000, // 32kbps Opus compression to minimize storage usage
+        audioBitsPerSecond: 24000, // 24kbps Opus Mono compression
       }
       if (mimeType) {
         options.mimeType = mimeType
@@ -206,7 +207,9 @@ export function VoiceRecorder({
 
             <div className="flex flex-col">
               <span className="text-xs font-semibold text-slate-500">
-                {isRecording ? 'جاري التسجيل (ضغط Opus 32kbps)...' : 'جاهز للتسجيل'}
+                {isRecording
+                  ? 'جاري التسجيل (Opus 24kbps Mono)...'
+                  : 'جاهز للتسجيل'}
               </span>
               <span className="font-mono text-base font-bold text-[#1E293B]">
                 {formatDuration(seconds)}

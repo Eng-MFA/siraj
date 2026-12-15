@@ -17,8 +17,15 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   is_active BOOLEAN NOT NULL DEFAULT true,
   assigned_teacher_id UUID NULL REFERENCES public.profiles(id) ON DELETE SET NULL,
   points INTEGER NOT NULL DEFAULT 0,
+  current_streak INTEGER NOT NULL DEFAULT 0,
+  last_activity_date DATE NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS current_streak INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS last_activity_date DATE NULL;
 
 CREATE INDEX IF NOT EXISTS idx_profiles_role ON public.profiles(role);
 CREATE INDEX IF NOT EXISTS idx_profiles_phone ON public.profiles(phone);
@@ -176,17 +183,60 @@ CREATE POLICY "chapters_admin_delete"
   USING (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active());
 
 -- ============================================================================
--- 3. LESSONS TABLE (Linked to Chapters + Thumbnail support)
+-- 2B. COURSES TABLE (الدورات)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.courses (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'التجويد',
+  thumbnail_url TEXT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.courses ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "courses_select_all" ON public.courses;
+CREATE POLICY "courses_select_all"
+  ON public.courses FOR SELECT
+  TO anon, authenticated
+  USING (true);
+
+DROP POLICY IF EXISTS "courses_staff_insert" ON public.courses;
+CREATE POLICY "courses_staff_insert"
+  ON public.courses FOR INSERT
+  TO authenticated
+  WITH CHECK (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active());
+
+DROP POLICY IF EXISTS "courses_staff_update" ON public.courses;
+CREATE POLICY "courses_staff_update"
+  ON public.courses FOR UPDATE
+  TO authenticated
+  USING (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active())
+  WITH CHECK (public.current_user_role() IN ('teacher', 'admin'));
+
+DROP POLICY IF EXISTS "courses_staff_delete" ON public.courses;
+CREATE POLICY "courses_staff_delete"
+  ON public.courses FOR DELETE
+  TO authenticated
+  USING (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active());
+
+-- ============================================================================
+-- 3. LESSONS TABLE (Linked to Chapters & Courses + R2 Video/Audio + Attachments)
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS public.lessons (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   chapter_id UUID NULL REFERENCES public.chapters(id) ON DELETE SET NULL,
+  course_id UUID NULL REFERENCES public.courses(id) ON DELETE SET NULL,
   level_order INTEGER NOT NULL DEFAULT 1,
+  order_index INTEGER NOT NULL DEFAULT 1,
   title TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   video_url TEXT NULL,
+  audio_url TEXT NULL,
   thumbnail_url TEXT NULL,
   requires_recitation BOOLEAN NOT NULL DEFAULT true,
+  has_assignment BOOLEAN NOT NULL DEFAULT false,
   attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
   quran_text TEXT NOT NULL,
   tajweed_rules_summary TEXT NOT NULL DEFAULT '',
@@ -197,14 +247,70 @@ CREATE TABLE IF NOT EXISTS public.lessons (
 ALTER TABLE public.lessons
   ADD COLUMN IF NOT EXISTS chapter_id UUID NULL REFERENCES public.chapters(id) ON DELETE SET NULL;
 ALTER TABLE public.lessons
+  ADD COLUMN IF NOT EXISTS course_id UUID NULL REFERENCES public.courses(id) ON DELETE SET NULL;
+ALTER TABLE public.lessons
+  ADD COLUMN IF NOT EXISTS order_index INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE public.lessons
+  ADD COLUMN IF NOT EXISTS audio_url TEXT NULL;
+ALTER TABLE public.lessons
   ADD COLUMN IF NOT EXISTS thumbnail_url TEXT NULL;
 ALTER TABLE public.lessons
   ADD COLUMN IF NOT EXISTS requires_recitation BOOLEAN NOT NULL DEFAULT true;
 ALTER TABLE public.lessons
+  ADD COLUMN IF NOT EXISTS has_assignment BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE public.lessons
   ADD COLUMN IF NOT EXISTS attachments JSONB NOT NULL DEFAULT '[]'::jsonb;
 
+-- Sync order_index with level_order for any existing rows
+UPDATE public.lessons SET order_index = level_order WHERE order_index = 1 AND level_order <> 1;
+
 CREATE INDEX IF NOT EXISTS idx_lessons_level_order ON public.lessons(level_order ASC);
+CREATE INDEX IF NOT EXISTS idx_lessons_order_index ON public.lessons(order_index ASC);
 CREATE INDEX IF NOT EXISTS idx_lessons_chapter_id ON public.lessons(chapter_id);
+CREATE INDEX IF NOT EXISTS idx_lessons_course_id ON public.lessons(course_id);
+
+-- ============================================================================
+-- 3B. LESSON PROGRESS TABLE (تتبع نسبة المشاهدة/الاستماع 70% وفتح الدروس)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.lesson_progress (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  lesson_id UUID NOT NULL REFERENCES public.lessons(id) ON DELETE CASCADE,
+  progress_percent INTEGER NOT NULL DEFAULT 0 CHECK (progress_percent >= 0 AND progress_percent <= 100),
+  completed BOOLEAN NOT NULL DEFAULT false,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(user_id, lesson_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_lesson_progress_user ON public.lesson_progress(user_id);
+CREATE INDEX IF NOT EXISTS idx_lesson_progress_lesson ON public.lesson_progress(lesson_id);
+
+ALTER TABLE public.lesson_progress ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "lesson_progress_select_own_or_staff" ON public.lesson_progress;
+CREATE POLICY "lesson_progress_select_own_or_staff"
+  ON public.lesson_progress FOR SELECT
+  TO authenticated
+  USING (
+    user_id = auth.uid()
+    OR (
+      public.current_user_role() IN ('supervisor', 'teacher', 'admin')
+      AND public.current_user_is_active()
+    )
+  );
+
+DROP POLICY IF EXISTS "lesson_progress_insert_own" ON public.lesson_progress;
+CREATE POLICY "lesson_progress_insert_own"
+  ON public.lesson_progress FOR INSERT
+  TO authenticated
+  WITH CHECK (user_id = auth.uid() AND public.current_user_is_active());
+
+DROP POLICY IF EXISTS "lesson_progress_update_own" ON public.lesson_progress;
+CREATE POLICY "lesson_progress_update_own"
+  ON public.lesson_progress FOR UPDATE
+  TO authenticated
+  USING (user_id = auth.uid() AND public.current_user_is_active())
+  WITH CHECK (user_id = auth.uid());
 
 ALTER TABLE public.lessons ENABLE ROW LEVEL SECURITY;
 
@@ -285,12 +391,23 @@ CREATE TABLE IF NOT EXISTS public.submissions (
   timestamp_comments JSONB NOT NULL DEFAULT '[]'::jsonb,
   score INTEGER NULL,
   audio_expired BOOLEAN NOT NULL DEFAULT false,
+  locked_by UUID NULL REFERENCES public.profiles(id) ON DELETE SET NULL,
+  locked_by_name TEXT NULL,
+  locked_at TIMESTAMPTZ NULL,
   reviewed_at TIMESTAMPTZ NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 ALTER TABLE public.submissions
   ADD COLUMN IF NOT EXISTS score INTEGER NULL;
+ALTER TABLE public.submissions
+  ADD COLUMN IF NOT EXISTS locked_by UUID NULL REFERENCES public.profiles(id) ON DELETE SET NULL;
+ALTER TABLE public.submissions
+  ADD COLUMN IF NOT EXISTS locked_by_name TEXT NULL;
+ALTER TABLE public.submissions
+  ADD COLUMN IF NOT EXISTS locked_at TIMESTAMPTZ NULL;
+
+CREATE INDEX IF NOT EXISTS idx_submissions_locked_by ON public.submissions(locked_by, locked_at);
 
 CREATE INDEX IF NOT EXISTS idx_submissions_student ON public.submissions(student_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_lesson ON public.submissions(lesson_id);
@@ -866,6 +983,150 @@ $$;
 
 REVOKE ALL ON FUNCTION public.admin_delete_submission(UUID) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.admin_delete_submission(UUID) TO authenticated;
+
+-- ============================================================================
+-- 8B. DAILY STREAK & REVIEW LOCKING RPCs
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.record_daily_activity()
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_today DATE := CURRENT_DATE;
+  v_last_date DATE;
+  v_streak INTEGER;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN 0;
+  END IF;
+
+  SELECT current_streak, last_activity_date
+  INTO v_streak, v_last_date
+  FROM public.profiles
+  WHERE id = v_uid;
+
+  IF v_last_date = v_today THEN
+    RETURN COALESCE(v_streak, 1);
+  ELSIF v_last_date = (v_today - INTERVAL '1 day')::DATE THEN
+    v_streak := COALESCE(v_streak, 0) + 1;
+  ELSE
+    v_streak := 1;
+  END IF;
+
+  UPDATE public.profiles
+  SET current_streak = v_streak,
+      last_activity_date = v_today
+  WHERE id = v_uid;
+
+  RETURN v_streak;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.record_daily_activity() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.record_daily_activity() TO authenticated;
+
+-- Acquire review lock atomically (succeeds if unlocked, owned by caller, or >20m stale)
+CREATE OR REPLACE FUNCTION public.acquire_submission_lock(
+  p_submission_id UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_role TEXT;
+  v_name TEXT;
+  v_updated public.submissions%ROWTYPE;
+  v_existing public.submissions%ROWTYPE;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'غير مصرح';
+  END IF;
+
+  SELECT role, full_name INTO v_role, v_name
+  FROM public.profiles
+  WHERE id = v_uid AND is_active = true;
+
+  IF v_role NOT IN ('supervisor', 'teacher', 'admin') THEN
+    RAISE EXCEPTION 'هذا الإجراء متاح للمصححين فقط';
+  END IF;
+
+  UPDATE public.submissions
+  SET locked_by = v_uid,
+      locked_by_name = v_name,
+      locked_at = NOW()
+  WHERE id = p_submission_id
+    AND (
+      locked_by IS NULL
+      OR locked_by = v_uid
+      OR locked_at IS NULL
+      OR locked_at < NOW() - INTERVAL '20 minutes'
+    )
+  RETURNING * INTO v_updated;
+
+  IF v_updated.id IS NOT NULL THEN
+    RETURN jsonb_build_object(
+      'acquired', true,
+      'locked_by', v_updated.locked_by,
+      'locked_by_name', v_updated.locked_by_name,
+      'locked_at', v_updated.locked_at
+    );
+  END IF;
+
+  SELECT * INTO v_existing FROM public.submissions WHERE id = p_submission_id;
+  RETURN jsonb_build_object(
+    'acquired', false,
+    'locked_by', v_existing.locked_by,
+    'locked_by_name', v_existing.locked_by_name,
+    'locked_at', v_existing.locked_at
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.acquire_submission_lock(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.acquire_submission_lock(UUID) TO authenticated;
+
+-- Release review lock when leaving review without submitting
+CREATE OR REPLACE FUNCTION public.release_submission_lock(
+  p_submission_id UUID
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_role TEXT;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN false;
+  END IF;
+
+  SELECT role INTO v_role FROM public.profiles WHERE id = v_uid;
+
+  UPDATE public.submissions
+  SET locked_by = NULL,
+      locked_by_name = NULL,
+      locked_at = NULL
+  WHERE id = p_submission_id
+    AND (
+      locked_by = v_uid
+      OR v_role = 'admin'
+      OR locked_at < NOW() - INTERVAL '20 minutes'
+    );
+
+  RETURN true;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.release_submission_lock(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.release_submission_lock(UUID) TO authenticated;
 
 -- ============================================================================
 -- 9. SUPABASE STORAGE BUCKET ('recitations') & POLICIES

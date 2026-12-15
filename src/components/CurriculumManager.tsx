@@ -60,10 +60,11 @@ export function CurriculumManager({
   const [lessonTitle, setLessonTitle] = useState('')
   const [lessonDesc, setLessonDesc] = useState('')
   const [lessonVideo, setLessonVideo] = useState('')
+  const [lessonAudio, setLessonAudio] = useState('')
   const [lessonThumb, setLessonThumb] = useState('')
   const [lessonQuran, setLessonQuran] = useState('')
   const [lessonRules, setLessonRules] = useState('')
-  const [requiresRecitation, setRequiresRecitation] = useState(true)
+  const [hasAssignment, setHasAssignment] = useState(false)
   const [attachments, setAttachments] = useState<LessonAttachment[]>([])
   const [attType, setAttType] = useState<LessonAttachmentType>('pdf')
   const [attTitle, setAttTitle] = useState('')
@@ -192,10 +193,11 @@ export function CurriculumManager({
     setLessonTitle('')
     setLessonDesc('')
     setLessonVideo('')
+    setLessonAudio('')
     setLessonThumb('')
     setLessonQuran('')
     setLessonRules('')
-    setRequiresRecitation(true)
+    setHasAssignment(false)
     setAttachments([])
     setAttTitle('')
     setAttUrl('')
@@ -205,14 +207,15 @@ export function CurriculumManager({
     setMode('lessons')
     setEditingLessonId(lesson.id)
     setLessonChapterId(lesson.chapter_id ?? chapters[0]?.id ?? '')
-    setLessonOrder(lesson.level_order)
+    setLessonOrder(lesson.order_index || lesson.level_order)
     setLessonTitle(lesson.title)
     setLessonDesc(lesson.description)
     setLessonVideo(lesson.video_url ?? '')
+    setLessonAudio(lesson.audio_url ?? '')
     setLessonThumb(lesson.thumbnail_url ?? '')
     setLessonQuran(lesson.quran_text)
     setLessonRules(lesson.tajweed_rules_summary)
-    setRequiresRecitation(lesson.requires_recitation ?? true)
+    setHasAssignment(Boolean(lesson.has_assignment))
     setAttachments(lesson.attachments ?? [])
   }
 
@@ -278,14 +281,18 @@ export function CurriculumManager({
 
     setIsSavingLesson(true)
     try {
+      const orderNum = Number(lessonOrder) || 1
       const payload = {
         chapter_id: lessonChapterId || null,
-        level_order: Number(lessonOrder) || 1,
+        level_order: orderNum,
+        order_index: orderNum,
         title: lessonTitle.trim(),
         description: lessonDesc.trim(),
         video_url: lessonVideo.trim() || null,
+        audio_url: lessonAudio.trim() || null,
         thumbnail_url: lessonThumb.trim() || null,
-        requires_recitation: requiresRecitation,
+        has_assignment: hasAssignment,
+        requires_recitation: hasAssignment,
         attachments,
         quran_text: lessonQuran.trim(),
         tajweed_rules_summary: lessonRules.trim(),
@@ -644,18 +651,34 @@ export function CurriculumManager({
                 />
               </div>
 
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-700">
-                  رابط فيديو يوتيوب (اختياري)
-                </label>
-                <input
-                  type="url"
-                  dir="ltr"
-                  value={lessonVideo}
-                  onChange={(e) => setLessonVideo(e.target.value)}
-                  placeholder="https://www.youtube.com/watch?v=..."
-                  className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm text-right"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-slate-700">
+                    رابط الفيديو المباشر (Cloudflare R2 أو YouTube)
+                  </label>
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={lessonVideo}
+                    onChange={(e) => setLessonVideo(e.target.value)}
+                    placeholder="https://pub-xxx.r2.dev/lesson.mp4"
+                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm text-right"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-slate-700">
+                    رابط الصوت لتوفير الباقة (Cloudflare R2)
+                  </label>
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={lessonAudio}
+                    onChange={(e) => setLessonAudio(e.target.value)}
+                    placeholder="https://pub-xxx.r2.dev/lesson.mp3"
+                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm text-right"
+                  />
+                </div>
               </div>
 
               {/* Upload Lesson Thumbnail from Device */}
@@ -740,23 +763,23 @@ export function CurriculumManager({
                 />
               </div>
 
-              {/* Requires Recitation Toggle */}
-              <label className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#FAF8F5] border border-slate-200 cursor-pointer">
+              {/* Has Assignment Toggle */}
+              <label className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#FAF8F5] border border-[#C59B27]/40 cursor-pointer">
                 <div className="flex items-center gap-2.5">
                   <Mic className="w-4 h-4 text-[#0F5132]" />
                   <div>
                     <p className="text-xs sm:text-sm font-bold text-[#1E293B]">
-                      يتطلب تسجيل تلاوة صوتية (واجب)
+                      تفعيل واجب / تسجيل تلاوة لهذا الدرس
                     </p>
                     <p className="text-[11px] text-slate-500">
-                      إذا ألغيت التفعيل، لن يظهر زر تسجيل الصوت للطلاب في هذا الدرس
+                      عند التفعيل يظهر مسجل الصوت للطلاب في هذا الدرس؛ وعند الإلغاء يختفي تماماً
                     </p>
                   </div>
                 </div>
                 <input
                   type="checkbox"
-                  checked={requiresRecitation}
-                  onChange={(e) => setRequiresRecitation(e.target.checked)}
+                  checked={hasAssignment}
+                  onChange={(e) => setHasAssignment(e.target.checked)}
                   className="w-5 h-5 accent-[#0F5132] rounded cursor-pointer shrink-0"
                 />
               </label>

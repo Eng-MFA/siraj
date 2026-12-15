@@ -23,6 +23,17 @@ export interface Profile {
   is_active: boolean
   assigned_teacher_id: string | null
   points: number
+  current_streak: number
+  last_activity_date: string | null
+  created_at: string
+}
+
+export interface Course {
+  id: string
+  title: string
+  description: string
+  category: string
+  thumbnail_url: string | null
   created_at: string
 }
 
@@ -54,16 +65,29 @@ export interface LessonAttachment {
 export interface Lesson {
   id: string
   chapter_id: string | null
+  course_id: string | null
   level_order: number
+  order_index: number
   title: string
   description: string
   video_url: string | null
+  audio_url: string | null
   thumbnail_url: string | null
   requires_recitation: boolean
+  has_assignment: boolean
   attachments: LessonAttachment[]
   quran_text: string
   tajweed_rules_summary: string
   created_at: string
+}
+
+export interface LessonProgress {
+  id: string
+  user_id: string
+  lesson_id: string
+  progress_percent: number
+  completed: boolean
+  updated_at: string
 }
 
 export interface TimestampComment {
@@ -86,6 +110,9 @@ export interface Submission {
   timestamp_comments: TimestampComment[]
   score: number | null
   audio_expired: boolean
+  locked_by: string | null
+  locked_by_name: string | null
+  locked_at: string | null
   reviewed_at: string | null
   created_at: string
   student?: Pick<Profile, 'id' | 'full_name' | 'phone' | 'points'> | null

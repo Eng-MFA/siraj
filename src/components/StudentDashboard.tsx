@@ -1,4 +1,12 @@
-import { Award, BookCheck, Clock, GraduationCap, MessageSquareText, Sparkles } from 'lucide-react'
+import {
+  Award,
+  BookCheck,
+  Clock,
+  Flame,
+  GraduationCap,
+  MessageSquareText,
+  Sparkles,
+} from 'lucide-react'
 import type { Lesson, Profile, StudentGrade, Submission } from '../types/database'
 import {
   EXPIRED_AUDIO_NOTICE,
@@ -20,6 +28,16 @@ interface StudentDashboardProps {
   onGoToLessons: () => void
 }
 
+function formatStreakLabel(streak: number): string {
+  if (streak <= 0) {
+    return 'ابدأ سلسلتك اليومية بإكمال درس (٧٠٪) أو إرسال تلاوة'
+  }
+  if (streak === 1) return 'مستمر منذ يوم واحد'
+  if (streak === 2) return 'مستمر منذ يومين متتاليين'
+  if (streak >= 3 && streak <= 10) return `مستمر منذ ${streak} أيام متتالية`
+  return `مستمر منذ ${streak} يوماً متتالياً`
+}
+
 export function StudentDashboard({
   currentUser,
   lessons,
@@ -29,6 +47,7 @@ export function StudentDashboard({
   announcementRefreshKey,
   onGoToLessons,
 }: StudentDashboardProps) {
+  const streak = currentUser.current_streak ?? 0
   const completedLessonsCount = new Set([
     ...submissions.filter((s) => s.status === 'approved').map((s) => s.lesson_id),
     ...grades.filter((g) => g.status === 'approved').map((g) => g.lesson_id),
@@ -43,6 +62,32 @@ export function StudentDashboard({
   return (
     <div className="space-y-6">
       <AnnouncementsBanner refreshTrigger={announcementRefreshKey} />
+
+      {/* Daily Streak Banner */}
+      <div className="bg-gradient-to-l from-amber-50 via-[#FAF8F5] to-emerald-50/70 rounded-3xl border-2 border-[#D4AF37]/60 px-5 py-4 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-2xl bg-[#0F5132] text-[#FDE68A] flex items-center justify-center shadow-sm shrink-0">
+            <Flame className="w-6 h-6 text-[#D4AF37]" />
+          </div>
+          <div>
+            <p className="text-xs font-bold text-[#0F5132]">
+              سلسلة الإنجاز اليومي
+            </p>
+            <p className="text-base sm:text-lg font-extrabold text-[#1E293B] mt-0.5">
+              🔥 {formatStreakLabel(streak)}
+            </p>
+          </div>
+        </div>
+
+        <div className="inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-white border border-[#D4AF37]/50 shadow-2xs self-end sm:self-center">
+          <span className="text-2xl font-extrabold text-[#0F5132] font-mono">
+            {streak}
+          </span>
+          <span className="text-xs font-bold text-slate-600">
+            {streak === 1 ? 'يوم' : 'أيام'}
+          </span>
+        </div>
+      </div>
 
       {/* Progress & Points Header Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
