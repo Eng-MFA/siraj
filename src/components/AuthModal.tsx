@@ -12,17 +12,13 @@ interface AuthModalProps {
   onSuccess: () => void
 }
 
-function loadRememberedCredentials(): { phone: string; password: string } {
+function loadRememberedPhone(): string {
   try {
-    const raw = localStorage.getItem('siraj_remembered_login')
-    if (!raw) return { phone: '', password: '' }
-    const parsed = JSON.parse(raw) as { phone?: string; password?: string }
-    return {
-      phone: typeof parsed.phone === 'string' ? parsed.phone : '',
-      password: typeof parsed.password === 'string' ? parsed.password : '',
-    }
+    // Purge any legacy plaintext credentials object if present
+    localStorage.removeItem('siraj_remembered_login')
+    return localStorage.getItem('siraj_remembered_phone') ?? ''
   } catch {
-    return { phone: '', password: '' }
+    return ''
   }
 }
 
@@ -36,10 +32,8 @@ export function AuthModal({
   const [tab, setTab] = useState<'login' | 'register' | 'forgot'>(initialTab)
   const [firstName, setFirstName] = useState('')
   const [secondName, setSecondName] = useState('')
-  const [phone, setPhone] = useState(() => loadRememberedCredentials().phone)
-  const [password, setPassword] = useState(
-    () => loadRememberedCredentials().password
-  )
+  const [phone, setPhone] = useState(() => loadRememberedPhone())
+  const [password, setPassword] = useState('')
   const [rememberMe, setRememberMe] = useState(true)
   const [resetNote, setResetNote] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -128,16 +122,14 @@ export function AuthModal({
 
         if (rememberMe) {
           try {
-            localStorage.setItem(
-              'siraj_remembered_login',
-              JSON.stringify({ phone: phoneCheck.normalized, password })
-            )
+            localStorage.setItem('siraj_remembered_phone', phoneCheck.normalized)
           } catch {
             // Ignore storage quota error
           }
         } else {
-          localStorage.removeItem('siraj_remembered_login')
+          localStorage.removeItem('siraj_remembered_phone')
         }
+        localStorage.removeItem('siraj_remembered_login')
 
         showToast('أهلاً بك في منصة سراج', 'success')
         onSuccess()
@@ -150,7 +142,6 @@ export function AuthModal({
             data: {
               full_name: `${firstName.trim()} ${secondName.trim()}`,
               phone: phoneCheck.normalized,
-              role: 'student',
             },
           },
         })
@@ -166,14 +157,12 @@ export function AuthModal({
 
         if (rememberMe) {
           try {
-            localStorage.setItem(
-              'siraj_remembered_login',
-              JSON.stringify({ phone: phoneCheck.normalized, password })
-            )
+            localStorage.setItem('siraj_remembered_phone', phoneCheck.normalized)
           } catch {
             // Ignore storage quota error
           }
         }
+        localStorage.removeItem('siraj_remembered_login')
 
         if (!data.session) {
           showToast(
@@ -407,7 +396,7 @@ export function AuthModal({
                     className="w-4 h-4 accent-[#0F5132] rounded cursor-pointer"
                   />
                   <span className="text-xs font-semibold text-slate-600">
-                    تذكر رقم الموبايل وكلمة المرور في المرات القادمة
+                    تذكر رقم الموبايل وبقاء الجلسة نشطة
                   </span>
                 </label>
               </div>

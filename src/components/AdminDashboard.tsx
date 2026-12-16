@@ -238,11 +238,6 @@ export function AdminDashboard({
           data: {
             full_name: staffName.trim(),
             phone: phoneCheck.normalized,
-            role: staffRole,
-            assigned_teacher_id:
-              staffRole === 'supervisor' && assignedTeacherId
-                ? assignedTeacherId
-                : null,
           },
         },
       })
@@ -253,7 +248,7 @@ export function AdminDashboard({
       }
 
       if (data.user?.id && supabase) {
-        await supabase
+        const { error: roleErr } = await supabase
           .from('profiles')
           .update({
             role: staffRole,
@@ -264,6 +259,10 @@ export function AdminDashboard({
                 : null,
           })
           .eq('id', data.user.id)
+
+        if (roleErr) {
+          showToast(`تم إنشاء الحساب ولكن تعذر ترقية الصلاحية: ${roleErr.message}`, 'warning')
+        }
       }
 
       setCreatedCreds({

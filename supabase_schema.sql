@@ -60,12 +60,13 @@ AS $$
 DECLARE
   v_full_name TEXT;
   v_phone TEXT;
-  v_role TEXT;
-  v_assigned_teacher UUID;
 BEGIN
-  v_full_name := COALESCE(
-    NULLIF(TRIM(NEW.raw_user_meta_data->>'full_name'), ''),
-    'مستخدم سراج'
+  v_full_name := LEFT(
+    COALESCE(
+      NULLIF(TRIM(NEW.raw_user_meta_data->>'full_name'), ''),
+      'مستخدم سراج'
+    ),
+    100
   );
 
   v_phone := COALESCE(
@@ -73,19 +74,10 @@ BEGIN
     SPLIT_PART(COALESCE(NEW.email, ''), '@', 1)
   );
 
-  v_role := COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'role'), ''), 'student');
-  IF v_role NOT IN ('student', 'supervisor', 'teacher', 'admin') THEN
-    v_role := 'student';
-  END IF;
-
-  BEGIN
-    v_assigned_teacher := NULLIF(TRIM(NEW.raw_user_meta_data->>'assigned_teacher_id'), '')::UUID;
-  EXCEPTION WHEN OTHERS THEN
-    v_assigned_teacher := NULL;
-  END;
-
+  -- SECURITY: Always enforce 'student' role on signup; never trust client metadata for role!
+  -- Only an authenticated Admin can promote roles via protected UPDATE on public.profiles.
   INSERT INTO public.profiles (id, full_name, phone, role, assigned_teacher_id)
-  VALUES (NEW.id, v_full_name, v_phone, v_role, v_assigned_teacher)
+  VALUES (NEW.id, v_full_name, v_phone, 'student', NULL)
   ON CONFLICT (id) DO UPDATE
     SET full_name = EXCLUDED.full_name,
         phone = EXCLUDED.phone;
@@ -100,13 +92,68 @@ CREATE TRIGGER on_auth_user_created
   FOR EACH ROW
   EXECUTE FUNCTION public.handle_new_user();
 
+-- Column-level security guard preventing non-admins from tampering with sensitive profile columns
+CREATE OR REPLACE FUNCTION public.protect_profile_columns()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_caller_role TEXT;
+BEGIN
+  -- Allow trusted internal RPCs and direct SQL Editor superuser queries
+  IF auth.uid() IS NULL OR current_setting('app.bypass_profile_guard', true) = 'true' THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT role INTO v_caller_role FROM public.profiles WHERE id = auth.uid() AND is_active = true;
+
+  IF v_caller_role = 'admin' THEN
+    RETURN NEW;
+  END IF;
+
+  -- Non-admins can NEVER modify role, active status, phone, teacher assignment, or streak columns directly
+  NEW.role := OLD.role;
+  NEW.is_active := OLD.is_active;
+  NEW.phone := OLD.phone;
+  NEW.assigned_teacher_id := OLD.assigned_teacher_id;
+  NEW.current_streak := OLD.current_streak;
+  NEW.last_activity_date := OLD.last_activity_date;
+
+  IF OLD.id = auth.uid() THEN
+    -- Self-update: user may only update full_name, not points
+    NEW.points := OLD.points;
+    NEW.full_name := LEFT(TRIM(COALESCE(NEW.full_name, OLD.full_name)), 100);
+  ELSIF v_caller_role IN ('supervisor', 'teacher') AND OLD.role = 'student' THEN
+    -- Staff awarding points to a student: lock full_name
+    NEW.full_name := OLD.full_name;
+  ELSE
+    RAISE EXCEPTION 'غير مصرح بتعديل هذا الحساب';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_protect_profile_columns ON public.profiles;
+CREATE TRIGGER trg_protect_profile_columns
+  BEFORE UPDATE ON public.profiles
+  FOR EACH ROW
+  EXECUTE FUNCTION public.protect_profile_columns();
+
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 
+-- Privacy guard: Students can only view their own profile + staff names (never other students' phone numbers!)
 DROP POLICY IF EXISTS "profiles_select_authenticated" ON public.profiles;
 CREATE POLICY "profiles_select_authenticated"
   ON public.profiles FOR SELECT
   TO authenticated
-  USING (true);
+  USING (
+    id = auth.uid()
+    OR role IN ('supervisor', 'teacher', 'admin')
+    OR public.current_user_role() IN ('supervisor', 'teacher', 'admin')
+  );
 
 DROP POLICY IF EXISTS "profiles_update_admin" ON public.profiles;
 CREATE POLICY "profiles_update_admin"
@@ -788,17 +835,34 @@ AS $$
 DECLARE
   v_user RECORD;
   v_clean_phone TEXT;
+  v_safe_note TEXT;
+  v_related_key TEXT;
   v_msg TEXT;
 BEGIN
   v_clean_phone := REGEXP_REPLACE(TRIM(COALESCE(p_phone, '')), '[^0-9]', '', 'g');
-  IF LENGTH(v_clean_phone) < 8 THEN
+  IF LENGTH(v_clean_phone) < 8 OR LENGTH(v_clean_phone) > 15 THEN
     RAISE EXCEPTION 'يرجى إدخال رقم موبايل صحيح';
   END IF;
+
+  v_safe_note := LEFT(TRIM(COALESCE(p_note, '')), 150);
 
   SELECT id, full_name, phone INTO v_user
   FROM public.profiles
   WHERE phone = v_clean_phone
   LIMIT 1;
+
+  v_related_key := COALESCE(v_user.id::TEXT, v_clean_phone);
+
+  -- Anti-spam rate limit: ignore duplicate reset requests within 15 minutes
+  IF EXISTS (
+    SELECT 1
+    FROM public.notifications
+    WHERE type = 'password_reset'
+      AND related_id = v_related_key
+      AND created_at > NOW() - INTERVAL '15 minutes'
+  ) THEN
+    RETURN true;
+  END IF;
 
   IF v_user.id IS NOT NULL THEN
     v_msg := 'طلب المستخدم «' || v_user.full_name || '» (رقم: ' || v_user.phone || ') إعادة تعيين كلمة المرور.';
@@ -806,8 +870,8 @@ BEGIN
     v_msg := 'ورد طلب نسيت كلمة المرور للرقم (' || v_clean_phone || ').';
   END IF;
 
-  IF NULLIF(TRIM(COALESCE(p_note, '')), '') IS NOT NULL THEN
-    v_msg := v_msg || ' ملاحظة: ' || TRIM(p_note);
+  IF NULLIF(v_safe_note, '') IS NOT NULL THEN
+    v_msg := v_msg || ' ملاحظة: ' || v_safe_note;
   END IF;
 
   INSERT INTO public.notifications (recipient_id, title, message, type, related_id)
@@ -816,7 +880,7 @@ BEGIN
     'طلب استعادة كلمة المرور',
     v_msg,
     'password_reset',
-    COALESCE(v_user.id::TEXT, v_clean_phone)
+    v_related_key
   FROM public.profiles p
   WHERE p.role = 'admin'
     AND p.is_active = true;
@@ -829,6 +893,7 @@ REVOKE ALL ON FUNCTION public.request_password_reset(TEXT, TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.request_password_reset(TEXT, TEXT) TO anon, authenticated;
 
 -- Callable ONLY by Admin from the Admin Dashboard to reset any member's password
+-- Uses salted Bcrypt (Blowfish cost factor 10: $2a$10$...) so plaintext passwords NEVER exist in the database
 CREATE OR REPLACE FUNCTION public.admin_reset_user_password(
   p_target_user_id UUID,
   p_new_password TEXT
@@ -850,12 +915,12 @@ BEGIN
     RAISE EXCEPTION 'هذا الإجراء متاح لمدير المنصة فقط';
   END IF;
 
-  IF LENGTH(COALESCE(p_new_password, '')) < 6 THEN
-    RAISE EXCEPTION 'كلمة المرور يجب أن لا تقل عن 6 أحرف أو أرقام';
+  IF LENGTH(COALESCE(p_new_password, '')) < 6 OR LENGTH(COALESCE(p_new_password, '')) > 72 THEN
+    RAISE EXCEPTION 'كلمة المرور يجب أن تكون بين 6 و 72 حرفاً أو رقماً';
   END IF;
 
   UPDATE auth.users
-  SET encrypted_password = crypt(p_new_password, gen_salt('bf')),
+  SET encrypted_password = crypt(p_new_password, gen_salt('bf', 10)),
       updated_at = NOW()
   WHERE id = p_target_user_id;
 
@@ -1016,6 +1081,8 @@ BEGIN
     v_streak := 1;
   END IF;
 
+  PERFORM set_config('app.bypass_profile_guard', 'true', true);
+
   UPDATE public.profiles
   SET current_streak = v_streak,
       last_activity_date = v_today
@@ -1150,6 +1217,8 @@ CREATE POLICY "recitations_insert_authenticated"
   WITH CHECK (
     bucket_id = 'recitations'
     AND public.current_user_is_active()
+    AND (storage.foldername(name))[1] IN ('students', 'feedback')
+    AND (storage.foldername(name))[2] = auth.uid()::TEXT
   );
 
 DROP POLICY IF EXISTS "recitations_select_owner_or_staff" ON storage.objects;
@@ -1404,7 +1473,11 @@ END;
 $$;
 
 -- ============================================================================
--- 12. SEED ADMIN INSTRUCTIONS (Run AFTER registering your first account)
+-- 12. SECURITY & ADMIN SETUP NOTES (Run in Supabase SQL Editor)
 -- ============================================================================
--- استبدل رقم الموبايل برقمك المسجل لترقية حسابك إلى مدير المنصة (Admin) بسطر واحد:
--- UPDATE public.profiles SET role = 'admin' WHERE phone = '01012345678';
+-- 1) لترقية حسابك المسجل إلى مدير المنصة (Admin)، نفّذ الاستعلام التالي في SQL Editor فقط:
+-- UPDATE public.profiles SET role = 'admin' WHERE phone = '<رقم_الموبايل_الخاص_بك>';
+--
+-- 2) التحقق من تشفير كلمات المرور (Bcrypt Hashing $2a$10$...):
+-- لا تُحفظ أي كلمة مرور كنص عادي إطلاقاً؛ بل تُشفّر تلقائياً بخوارزمية Bcrypt مع Salt عشوائي في auth.users:
+-- SELECT id, encrypted_password FROM auth.users LIMIT 5;

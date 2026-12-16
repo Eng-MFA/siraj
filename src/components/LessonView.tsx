@@ -638,12 +638,15 @@ export function LessonView({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {activeLesson.attachments.map((att) => (
+                  {activeLesson.attachments.map((att) => {
+                    const isSafeHttpUrl =
+                      /^https?:\/\//i.test(att.url.trim())
+                    return (
                     <a
                       key={att.id}
-                      href={att.url}
+                      href={isSafeHttpUrl ? att.url.trim() : '#'}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#FAF8F5] border border-slate-200 hover:border-[#0F5132] transition-colors group"
                     >
                       <div className="flex items-center gap-3 min-w-0">
@@ -677,7 +680,8 @@ export function LessonView({
                       </div>
                       <ExternalLink className="w-4 h-4 text-slate-400 group-hover:text-[#0F5132] shrink-0" />
                     </a>
-                  ))}
+                    )
+                  })}
                 </div>
               </div>
             )}

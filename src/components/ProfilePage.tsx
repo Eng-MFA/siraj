@@ -99,18 +99,9 @@ export function ProfilePage({ profile, onProfileUpdated }: ProfilePageProps) {
         return
       }
 
-      // Update remembered credentials if the user enabled Remember Me
+      // Purge any legacy plaintext credentials object if present
       try {
-        const savedRaw = localStorage.getItem('siraj_remembered_login')
-        if (savedRaw) {
-          const saved = JSON.parse(savedRaw) as { phone?: string }
-          if (saved.phone === profile.phone) {
-            localStorage.setItem(
-              'siraj_remembered_login',
-              JSON.stringify({ phone: profile.phone, password: newPassword })
-            )
-          }
-        }
+        localStorage.removeItem('siraj_remembered_login')
       } catch {
         // Ignore storage error
       }
