@@ -99,6 +99,7 @@ export function AdminDashboard({
   const [resetAlerts, setResetAlerts] = useState<AppNotification[]>([])
   const [isLoadingUsers, setIsLoadingUsers] = useState(true)
   const [userSearch, setUserSearch] = useState('')
+  const [userRoleTab, setUserRoleTab] = useState<UserRole>('student')
 
   // Password reset & user deletion modal state
   const [resetTargetUser, setResetTargetUser] = useState<Profile | null>(null)
@@ -199,15 +200,27 @@ export function AdminDashboard({
     [users]
   )
 
+  const roleCounts = useMemo(
+    () => ({
+      student: users.filter((u) => u.role === 'student').length,
+      teacher: users.filter((u) => u.role === 'teacher').length,
+      supervisor: users.filter((u) => u.role === 'supervisor').length,
+      admin: users.filter((u) => u.role === 'admin').length,
+    }),
+    [users]
+  )
+
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase()
-    if (!q) return users
-    return users.filter(
-      (u) =>
+    return users.filter((u) => {
+      if (u.role !== userRoleTab) return false
+      if (!q) return true
+      return (
         u.full_name.toLowerCase().includes(q) ||
         u.phone.toLowerCase().includes(q)
-    )
-  }, [users, userSearch])
+      )
+    })
+  }, [users, userSearch, userRoleTab])
 
   const handleCreateStaff = async (e: FormEvent) => {
     e.preventDefault()
@@ -812,6 +825,43 @@ export function AdminDashboard({
               </div>
             </div>
 
+            {/* Separate Role Tabs: Students / Sheikhs / Supervisors / Admins */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#FAF8F5] p-2 rounded-2xl border border-slate-200/80">
+              {(
+                [
+                  { role: 'student' as const, label: 'الطلاب', count: roleCounts.student },
+                  { role: 'teacher' as const, label: 'المشايخ / المحاضرون', count: roleCounts.teacher },
+                  { role: 'supervisor' as const, label: 'المشرفون / المساعدون', count: roleCounts.supervisor },
+                  { role: 'admin' as const, label: 'مديرو المنصة', count: roleCounts.admin },
+                ]
+              ).map((item) => {
+                const active = userRoleTab === item.role
+                return (
+                  <button
+                    key={item.role}
+                    type="button"
+                    onClick={() => setUserRoleTab(item.role)}
+                    className={`flex items-center justify-between gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs sm:text-sm font-bold transition-all ${
+                      active
+                        ? 'bg-[#0F5132] text-white shadow-xs'
+                        : 'bg-white text-slate-700 border border-slate-200/80 hover:border-[#C59B27]'
+                    }`}
+                  >
+                    <span className="truncate">{item.label}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-xs font-extrabold font-mono ${
+                        active
+                          ? 'bg-[#D4AF37] text-[#1E293B]'
+                          : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      {item.count}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+
             {isLoadingUsers ? (
               <div className="space-y-3">
                 {[1, 2, 3].map((n) => (
@@ -819,19 +869,24 @@ export function AdminDashboard({
                 ))}
               </div>
             ) : filteredUsers.length === 0 ? (
-              <p className="text-center py-8 text-sm text-slate-500">
-                لا توجد نتائج مطابقة للبحث.
+              <p className="text-center py-8 text-sm text-slate-500 bg-[#FAF8F5] rounded-2xl">
+                لا يوجد أعضاء في قسم «{ROLE_META[userRoleTab].label}» حالياً.
               </p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-right border-collapse min-w-[780px]">
+                <table className="w-full text-right border-collapse min-w-[740px]">
                   <thead>
                     <tr className="border-b border-slate-200 text-xs text-slate-500">
-                      <th className="py-3 px-3 font-bold">العضو</th>
+                      <th className="py-3 px-3 font-bold">الاسم</th>
                       <th className="py-3 px-3 font-bold">رقم الموبايل</th>
-                      <th className="py-3 px-3 font-bold">النقاط</th>
+                      {userRoleTab === 'student' && (
+                        <th className="py-3 px-3 font-bold">النقاط</th>
+                      )}
                       <th className="py-3 px-3 font-bold">الصلاحية</th>
-                      <th className="py-3 px-3 font-bold">الشيخ المرتبط</th>
+                      {(userRoleTab === 'student' ||
+                        userRoleTab === 'supervisor') && (
+                        <th className="py-3 px-3 font-bold">الشيخ المرتبط</th>
+                      )}
                       <th className="py-3 px-3 font-bold">كلمة السر</th>
                       <th className="py-3 px-3 font-bold">الحالة</th>
                       <th className="py-3 px-3 font-bold">حذف</th>
@@ -846,9 +901,11 @@ export function AdminDashboard({
                         <td className="py-3 px-3 font-mono text-xs text-slate-600">
                           <span dir="ltr">{u.phone}</span>
                         </td>
-                        <td className="py-3 px-3 font-bold text-[#0F5132]">
-                          {u.points}
-                        </td>
+                        {userRoleTab === 'student' && (
+                          <td className="py-3 px-3 font-bold text-[#0F5132]">
+                            {u.points}
+                          </td>
+                        )}
                         <td className="py-3 px-3">
                           <select
                             value={u.role}
@@ -864,8 +921,9 @@ export function AdminDashboard({
                             <option value="admin">مدير المنصة</option>
                           </select>
                         </td>
-                        <td className="py-3 px-3">
-                          {u.role === 'supervisor' || u.role === 'student' ? (
+                        {(userRoleTab === 'student' ||
+                          userRoleTab === 'supervisor') && (
+                          <td className="py-3 px-3">
                             <select
                               value={u.assigned_teacher_id ?? ''}
                               onChange={(e) =>
@@ -880,10 +938,8 @@ export function AdminDashboard({
                                 </option>
                               ))}
                             </select>
-                          ) : (
-                            <span className="text-xs text-slate-400">—</span>
-                          )}
-                        </td>
+                          </td>
+                        )}
                         <td className="py-3 px-3">
                           <button
                             type="button"
