@@ -7,6 +7,8 @@ import {
   ChevronLeft,
   ClipboardCheck,
   Clock,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   Layers,
   Loader2,
@@ -32,6 +34,7 @@ import {
 import type {
   Chapter,
   Lesson,
+  LessonProgress,
   Profile,
   StudentGrade,
   Submission,
@@ -446,11 +449,12 @@ export function ReviewDashboard({
   const [selectedLessonId, setSelectedLessonId] = useState<string | null>(null)
   const [gradeLessonFilter, setGradeLessonFilter] = useState<string>('all')
   const [studentViewTab, setStudentViewTab] = useState<
-    'pending' | 'history' | 'unrecorded'
+    'pending' | 'history' | 'unrecorded' | 'watched' | 'unwatched'
   >('pending')
   const [submissions, setSubmissions] = useState<Submission[]>([])
   const [students, setStudents] = useState<Profile[]>([])
   const [allGrades, setAllGrades] = useState<StudentGrade[]>([])
+  const [allProgress, setAllProgress] = useState<LessonProgress[]>([])
   const [gradeSearch, setGradeSearch] = useState('')
   const [isLoading, setIsLoading] = useState(true)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -481,7 +485,7 @@ export function ReviewDashboard({
     if (!supabase) return
     setIsLoading(true)
 
-    const [subsRes, studentsRes, gradesRes] = await Promise.all([
+    const [subsRes, studentsRes, gradesRes, progressRes] = await Promise.all([
       supabase
         .from('submissions')
         .select(
@@ -500,6 +504,7 @@ export function ReviewDashboard({
           '*, student:profiles!student_id(id, full_name, phone, points), lesson:lessons!lesson_id(id, title, level_order, chapter_id), grader:profiles!graded_by(id, full_name, role)'
         )
         .order('graded_at', { ascending: false }),
+      supabase.from('lesson_progress').select('*'),
     ])
 
     if (subsRes.error) {
@@ -513,6 +518,9 @@ export function ReviewDashboard({
     }
     if (!gradesRes.error && gradesRes.data) {
       setAllGrades(gradesRes.data as unknown as StudentGrade[])
+    }
+    if (!progressRes.error && progressRes.data) {
+      setAllProgress(progressRes.data as LessonProgress[])
     }
     setIsLoading(false)
   }, [showToast])
@@ -667,6 +675,31 @@ export function ReviewDashboard({
     )
     return students.filter((st) => !recordedStudentIds.has(st.id))
   }, [effectiveLessonId, lessonScopedSubmissions, students])
+
+  const progressByStudentInLesson = useMemo(() => {
+    const map = new Map<string, LessonProgress>()
+    if (!effectiveLessonId) return map
+    for (const p of allProgress) {
+      if (p.lesson_id === effectiveLessonId) {
+        map.set(p.user_id, p)
+      }
+    }
+    return map
+  }, [allProgress, effectiveLessonId])
+
+  const watchedStudents = useMemo(() => {
+    if (!effectiveLessonId) return []
+    return students.filter(
+      (st) => progressByStudentInLesson.get(st.id)?.completed === true
+    )
+  }, [effectiveLessonId, students, progressByStudentInLesson])
+
+  const unwatchedStudents = useMemo(() => {
+    if (!effectiveLessonId) return []
+    return students.filter(
+      (st) => progressByStudentInLesson.get(st.id)?.completed !== true
+    )
+  }, [effectiveLessonId, students, progressByStudentInLesson])
 
   const displayedSubmissions =
     studentViewTab === 'pending' ? pendingInLesson : historyInLesson
@@ -903,7 +936,7 @@ export function ReviewDashboard({
                   اختر الباب ثم اختر الدرس المراد تصحيحه
                 </h2>
                 <p className="text-xs text-slate-500">
-                  يظهر أمام كل درس عدد التسجيلات المنتظرة والمصححة والطلاب الذين لم يسجلوا بعد
+                  يظهر أمام كل درس عدد من شاهدوا/سمعوا الدرس ومن لم يسمعوا، بالإضافة لحالة الواجب إن وُجد
                 </p>
               </div>
             </div>
@@ -1001,6 +1034,19 @@ export function ReviewDashboard({
                     (st) => !recordedStudentIds.has(st.id)
                   ).length
 
+                  const watchedStudentIds = new Set(
+                    allProgress
+                      .filter((p) => p.lesson_id === lesson.id && p.completed)
+                      .map((p) => p.user_id)
+                  )
+                  const watchedCount = students.filter((st) =>
+                    watchedStudentIds.has(st.id)
+                  ).length
+                  const unwatchedCount = Math.max(
+                    0,
+                    students.length - watchedCount
+                  )
+
                   return (
                     <button
                       key={lesson.id}
@@ -1008,7 +1054,9 @@ export function ReviewDashboard({
                       onClick={() => {
                         setSelectedLessonId(lesson.id)
                         setSelectedId(null)
-                        setStudentViewTab('pending')
+                        setStudentViewTab(
+                          lesson.has_assignment ? 'pending' : 'watched'
+                        )
                       }}
                       className="w-full text-right p-4 rounded-2xl border border-slate-200 bg-[#FAF8F5]/70 hover:bg-emerald-50/50 hover:border-[#0F5132] transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 group"
                     >
@@ -1022,21 +1070,39 @@ export function ReviewDashboard({
                       </div>
 
                       <div className="flex items-center gap-2 flex-wrap shrink-0">
-                        <span
-                          className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
-                            pendingCount > 0
-                              ? 'bg-amber-100 text-amber-900 border-amber-300'
-                              : 'bg-white text-slate-500 border-slate-200'
-                          }`}
-                        >
-                          بانتظار التصحيح: {pendingCount}
+                        {/* Always show watching/listening progress counts for ALL lessons */}
+                        <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-sky-50 text-sky-800 border border-sky-200">
+                          سمعوا الدرس: {watchedCount}
                         </span>
-                        <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-[#0F5132] border border-emerald-200">
-                          مصححة: {reviewedCount}
+                        <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-900 border border-amber-200">
+                          لم يسمعوا: {unwatchedCount}
                         </span>
-                        <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                          لم يسجلوا: {unrecordedCount}
-                        </span>
+
+                        {/* Show recitation assignment counts ONLY when lesson has_assignment = true */}
+                        {lesson.has_assignment ? (
+                          <>
+                            <span
+                              className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
+                                pendingCount > 0
+                                  ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                  : 'bg-white text-slate-500 border-slate-200'
+                              }`}
+                            >
+                              بانتظار التصحيح: {pendingCount}
+                            </span>
+                            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-[#0F5132] border border-emerald-200">
+                              مصححة: {reviewedCount}
+                            </span>
+                            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                              لم يسجلوا: {unrecordedCount}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-white text-slate-500 border border-slate-200">
+                            بدون واجب
+                          </span>
+                        )}
+
                         <ChevronLeft className="w-5 h-5 text-slate-400 group-hover:text-[#0F5132] hidden sm:block" />
                       </div>
                     </button>
@@ -1073,41 +1139,68 @@ export function ReviewDashboard({
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Left Column: Pending / Reviewed / Unrecorded */}
+            {/* Left Column: Tabs based on whether lesson has assignment */}
             <div className="lg:col-span-5 bg-white rounded-3xl border border-slate-200 shadow-xs p-4 sm:p-5 space-y-4 h-fit">
-              <div className="grid grid-cols-3 gap-1.5 bg-[#FAF8F5] p-1.5 rounded-2xl border border-slate-200/70">
+              <div className="flex flex-wrap gap-1.5 bg-[#FAF8F5] p-1.5 rounded-2xl border border-slate-200/70">
+                {currentLessonObj?.has_assignment && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setStudentViewTab('pending')}
+                      className={`flex-1 min-w-[100px] py-2 px-2 min-h-[40px] rounded-xl text-xs font-bold transition-colors ${
+                        studentViewTab === 'pending'
+                          ? 'bg-[#0F5132] text-white'
+                          : 'text-slate-600 hover:text-[#0F5132]'
+                      }`}
+                    >
+                      بانتظار التصحيح ({pendingInLesson.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStudentViewTab('history')}
+                      className={`flex-1 min-w-[90px] py-2 px-2 min-h-[40px] rounded-xl text-xs font-bold transition-colors ${
+                        studentViewTab === 'history'
+                          ? 'bg-[#0F5132] text-white'
+                          : 'text-slate-600 hover:text-[#0F5132]'
+                      }`}
+                    >
+                      مصححة ({historyInLesson.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStudentViewTab('unrecorded')}
+                      className={`flex-1 min-w-[90px] py-2 px-2 min-h-[40px] rounded-xl text-xs font-bold transition-colors ${
+                        studentViewTab === 'unrecorded'
+                          ? 'bg-rose-700 text-white'
+                          : 'text-rose-700 hover:bg-rose-50'
+                      }`}
+                    >
+                      لم يسجلوا ({unrecordedStudents.length})
+                    </button>
+                  </>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => setStudentViewTab('pending')}
-                  className={`py-2 px-1.5 min-h-[42px] rounded-xl text-xs font-bold transition-colors ${
-                    studentViewTab === 'pending'
-                      ? 'bg-[#0F5132] text-white'
-                      : 'text-slate-600 hover:text-[#0F5132]'
+                  onClick={() => setStudentViewTab('watched')}
+                  className={`flex-1 min-w-[95px] py-2 px-2 min-h-[40px] rounded-xl text-xs font-bold transition-colors ${
+                    studentViewTab === 'watched'
+                      ? 'bg-sky-700 text-white'
+                      : 'text-sky-800 hover:bg-sky-50'
                   }`}
                 >
-                  بانتظار التصحيح ({pendingInLesson.length})
+                  سمعوا الدرس ({watchedStudents.length})
                 </button>
                 <button
                   type="button"
-                  onClick={() => setStudentViewTab('history')}
-                  className={`py-2 px-1.5 min-h-[42px] rounded-xl text-xs font-bold transition-colors ${
-                    studentViewTab === 'history'
-                      ? 'bg-[#0F5132] text-white'
-                      : 'text-slate-600 hover:text-[#0F5132]'
+                  onClick={() => setStudentViewTab('unwatched')}
+                  className={`flex-1 min-w-[95px] py-2 px-2 min-h-[40px] rounded-xl text-xs font-bold transition-colors ${
+                    studentViewTab === 'unwatched'
+                      ? 'bg-amber-700 text-white'
+                      : 'text-amber-800 hover:bg-amber-50'
                   }`}
                 >
-                  تم تصحيحها ({historyInLesson.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStudentViewTab('unrecorded')}
-                  className={`py-2 px-1.5 min-h-[42px] rounded-xl text-xs font-bold transition-colors ${
-                    studentViewTab === 'unrecorded'
-                      ? 'bg-rose-700 text-white'
-                      : 'text-rose-700 hover:bg-rose-50'
-                  }`}
-                >
-                  لم يسجلوا ({unrecordedStudents.length})
+                  لم يسمعوا ({unwatchedStudents.length})
                 </button>
               </div>
 
@@ -1117,6 +1210,100 @@ export function ReviewDashboard({
                     <div key={n} className="h-20 rounded-2xl bg-slate-100 animate-pulse" />
                   ))}
                 </div>
+              ) : studentViewTab === 'watched' ? (
+                watchedStudents.length === 0 ? (
+                  <div className="text-center py-10 text-sm text-slate-500 bg-[#FAF8F5] rounded-2xl">
+                    لم يكمل أي طالب سماع/مشاهدة هذا الدرس (٧٠٪+) بعد.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 max-h-[650px] overflow-y-auto pl-1">
+                    {watchedStudents.map((st) => {
+                      const prog = progressByStudentInLesson.get(st.id)
+                      return (
+                        <div
+                          key={st.id}
+                          className="p-3.5 rounded-2xl border border-sky-200/80 bg-sky-50/40 flex items-center justify-between gap-3"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <Eye className="w-4 h-4 text-sky-700 shrink-0" />
+                              <p className="font-bold text-sm text-[#1E293B]">
+                                {st.full_name}
+                              </p>
+                            </div>
+                            <p className="text-xs text-slate-600 flex items-center gap-1 pr-6">
+                              <Phone className="w-3 h-3" />
+                              <span dir="ltr">{st.phone}</span>
+                            </p>
+                          </div>
+
+                          <div className="text-left shrink-0">
+                            <span className="inline-block px-2.5 py-1 rounded-full bg-emerald-100 text-[#0F5132] text-xs font-extrabold font-mono">
+                              {prog?.progress_percent ?? 100}%
+                            </span>
+                            {prog?.updated_at && (
+                              <p className="text-[10px] text-slate-400 mt-1">
+                                {formatArabicDate(prog.updated_at)}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )
+              ) : studentViewTab === 'unwatched' ? (
+                unwatchedStudents.length === 0 ? (
+                  <div className="text-center py-10 text-sm text-emerald-700 bg-emerald-50/70 rounded-2xl font-bold">
+                    جميع الطلاب المسجلين قد شاهدوا/سمعوا هذا الدرس!
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 max-h-[650px] overflow-y-auto pl-1">
+                    {unwatchedStudents.map((st) => {
+                      const prog = progressByStudentInLesson.get(st.id)
+                      const pct = prog?.progress_percent ?? 0
+                      return (
+                        <div
+                          key={st.id}
+                          className="p-3.5 rounded-2xl border border-amber-200/80 bg-amber-50/40 flex items-center justify-between gap-3"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <EyeOff className="w-4 h-4 text-amber-700 shrink-0" />
+                              <p className="font-bold text-sm text-[#1E293B]">
+                                {st.full_name}
+                              </p>
+                            </div>
+                            <p className="text-xs text-slate-600 flex items-center gap-2 pr-6">
+                              <span dir="ltr">{st.phone}</span>
+                              <span className="text-[11px] font-bold text-amber-800">
+                                ({pct > 0 ? `تقدم ${pct}%` : 'لم يبدأ بعد'})
+                              </span>
+                            </p>
+                          </div>
+
+                          <a
+                            href={`https://wa.me/${
+                              st.phone.startsWith('0')
+                                ? `2${st.phone}`
+                                : st.phone
+                            }?text=${encodeURIComponent(
+                              `السلام عليكم ${st.full_name}، تذكير لطيف بسماع ومشاهدة «${
+                                currentLessonObj?.title ?? 'الدرس'
+                              }» على منصة سراج.`
+                            )}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl bg-white border border-emerald-300 text-[#0F5132] text-xs font-bold hover:bg-emerald-50 shrink-0"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            تذكير
+                          </a>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )
               ) : studentViewTab === 'unrecorded' ? (
                 unrecordedStudents.length === 0 ? (
                   <div className="text-center py-10 text-sm text-emerald-700 bg-emerald-50/70 rounded-2xl font-bold">
@@ -1267,7 +1454,33 @@ export function ReviewDashboard({
 
             {/* Right Review Panel */}
             <div className="lg:col-span-7 bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6">
-              {studentViewTab === 'unrecorded' ? (
+              {studentViewTab === 'watched' ? (
+                <div className="text-center py-14 space-y-3">
+                  <div className="w-14 h-14 mx-auto rounded-2xl bg-sky-50 text-sky-700 flex items-center justify-center">
+                    <Eye className="w-7 h-7" />
+                  </div>
+                  <h3 className="font-bold text-base text-[#1E293B]">
+                    الطلاب الذين سمعوا/شاهدوا {currentLessonObj?.title ?? 'هذا الدرس'}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
+                    أتمّ {watchedStudents.length} من أصل {students.length} طالباً سماع
+                    ومشاهدة هذا الدرس بنسبة ٧٠٪ فأكثر.
+                  </p>
+                </div>
+              ) : studentViewTab === 'unwatched' ? (
+                <div className="text-center py-14 space-y-3">
+                  <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center">
+                    <EyeOff className="w-7 h-7" />
+                  </div>
+                  <h3 className="font-bold text-base text-[#1E293B]">
+                    الطلاب الذين لم يسمعوا {currentLessonObj?.title ?? 'هذا الدرس'} بعد
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
+                    يظهر على اليمين {unwatchedStudents.length} طالباً لم يكملوا سماع
+                    الدرس بعد، ويمكنك تذكيرهم مباشرة عبر زر التذكير بواتساب.
+                  </p>
+                </div>
+              ) : studentViewTab === 'unrecorded' ? (
                 <div className="text-center py-14 space-y-3">
                   <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-50 text-rose-700 flex items-center justify-center">
                     <UserX className="w-7 h-7" />
