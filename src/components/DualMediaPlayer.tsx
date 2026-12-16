@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, Film, Headphones, Video } from 'lucide-react'
 import { getYouTubeEmbedUrl } from '../utils/youtube'
 
@@ -9,6 +9,7 @@ interface DualMediaPlayerProps {
   audioUrl: string | null
   initialProgress?: number
   initialCompleted?: boolean
+  isLoggedIn?: boolean
   onProgressChange?: (percent: number, completed: boolean) => void
 }
 
@@ -19,11 +20,15 @@ export function DualMediaPlayer({
   audioUrl,
   initialProgress = 0,
   initialCompleted = false,
+  isLoggedIn = true,
   onProgressChange,
 }: DualMediaPlayerProps) {
   const hasVideo = Boolean(videoUrl?.trim())
   const hasAudio = Boolean(audioUrl?.trim())
-  const youtubeEmbed = getYouTubeEmbedUrl(videoUrl)
+  const baseYoutubeEmbed = getYouTubeEmbedUrl(videoUrl)
+  const youtubeEmbed = baseYoutubeEmbed
+    ? `${baseYoutubeEmbed}&enablejsapi=1`
+    : null
   const isDirectVideo = hasVideo && !youtubeEmbed
 
   const [mode, setMode] = useState<'video' | 'audio'>(() =>
@@ -34,21 +39,133 @@ export function DualMediaPlayer({
 
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const ytIframeRef = useRef<HTMLIFrameElement | null>(null)
   const pendingSeekRef = useRef<{ time: number; shouldPlay: boolean } | null>(
     null
   )
+
+  // Real watched-seconds accumulator (prevents skipping straight to 70% via seek slider)
+  const watchedSecondsRef = useRef(0)
+  const lastMediaTimeRef = useRef<number | null>(null)
+  const seededFromInitialRef = useRef(false)
+  const progressRef = useRef(initialProgress)
   const lastSavedPctRef = useRef(initialProgress)
   const completedFiredRef = useRef(initialCompleted)
 
-  // Reset when lesson changes
   useEffect(() => {
     setMode(hasVideo ? 'video' : 'audio')
     setProgress(initialProgress)
     setCompleted(initialCompleted)
+    progressRef.current = initialProgress
     lastSavedPctRef.current = initialProgress
     completedFiredRef.current = initialCompleted
+    watchedSecondsRef.current = 0
+    lastMediaTimeRef.current = null
+    seededFromInitialRef.current = false
     pendingSeekRef.current = null
   }, [lessonId, hasVideo, initialProgress, initialCompleted])
+
+  const commitWatchedProgress = useCallback(
+    (currentTime: number, duration: number, flushSave = false) => {
+      if (!duration || !Number.isFinite(duration) || duration <= 0) return
+
+      if (!seededFromInitialRef.current) {
+        seededFromInitialRef.current = true
+        watchedSecondsRef.current = (progressRef.current / 100) * duration
+      }
+
+      if (lastMediaTimeRef.current !== null) {
+        const delta = currentTime - lastMediaTimeRef.current
+        // Count genuine playback ticks (<= 5s) so dragging slider to the end doesn't cheat 70%
+        if (delta > 0 && delta <= 5) {
+          watchedSecondsRef.current = Math.min(
+            duration,
+            watchedSecondsRef.current + delta
+          )
+        }
+      }
+      lastMediaTimeRef.current = currentTime
+
+      const pct = Math.min(
+        100,
+        Math.round((watchedSecondsRef.current / duration) * 100)
+      )
+      const bestPct = Math.max(progressRef.current, pct)
+      if (bestPct !== progressRef.current) {
+        progressRef.current = bestPct
+        setProgress(bestPct)
+      }
+
+      const reached70 = bestPct >= 70
+      if (reached70 && !completedFiredRef.current) {
+        completedFiredRef.current = true
+        lastSavedPctRef.current = bestPct
+        setCompleted(true)
+        onProgressChange?.(bestPct, true)
+        return
+      }
+
+      if (
+        (flushSave && bestPct > lastSavedPctRef.current) ||
+        bestPct - lastSavedPctRef.current >= 15
+      ) {
+        lastSavedPctRef.current = bestPct
+        onProgressChange?.(bestPct, completedFiredRef.current)
+      }
+    },
+    [onProgressChange]
+  )
+
+  // Listen to YouTube IFrame API infoDelivery messages for real 70% progress tracking on YouTube lessons
+  useEffect(() => {
+    if (mode !== 'video' || !youtubeEmbed) return
+
+    const handleYtMessage = (event: MessageEvent) => {
+      if (
+        !event.origin.includes('youtube.com') &&
+        !event.origin.includes('youtube-nocookie.com')
+      ) {
+        return
+      }
+      if (typeof event.data !== 'string') return
+      try {
+        const parsed = JSON.parse(event.data) as {
+          event?: string
+          info?: { currentTime?: number; duration?: number; playerState?: number }
+        }
+        if (
+          parsed.event === 'infoDelivery' &&
+          parsed.info &&
+          typeof parsed.info.currentTime === 'number' &&
+          typeof parsed.info.duration === 'number' &&
+          parsed.info.duration > 0
+        ) {
+          const isPausedOrEnded =
+            parsed.info.playerState === 2 || parsed.info.playerState === 0
+          commitWatchedProgress(
+            parsed.info.currentTime,
+            parsed.info.duration,
+            isPausedOrEnded
+          )
+        }
+      } catch {
+        // Ignore non-JSON messages
+      }
+    }
+
+    window.addEventListener('message', handleYtMessage)
+    const pollHandshake = window.setInterval(() => {
+      ytIframeRef.current?.contentWindow?.postMessage(
+        JSON.stringify({ event: 'listening', id: lessonId }),
+        '*'
+      )
+    }, 2000)
+
+    return () => {
+      window.clearInterval(pollHandshake)
+      window.removeEventListener('message', handleYtMessage)
+    }
+  }, [mode, youtubeEmbed, lessonId, commitWatchedProgress])
 
   const getActiveMediaEl = (): HTMLMediaElement | null => {
     if (mode === 'video' && isDirectVideo) return videoRef.current
@@ -67,6 +184,7 @@ export function DualMediaPlayer({
     } else {
       pendingSeekRef.current = null
     }
+    lastMediaTimeRef.current = null
     setMode(nextMode)
   }
 
@@ -77,10 +195,11 @@ export function DualMediaPlayer({
     try {
       if (Number.isFinite(pending.time) && pending.time > 0) {
         el.currentTime = pending.time
+        lastMediaTimeRef.current = pending.time
       }
       if (pending.shouldPlay) {
         void el.play().catch(() => {
-          // Autoplay may be blocked by browser policy until user taps play
+          // Autoplay may require user tap
         })
       }
     } catch {
@@ -88,49 +207,27 @@ export function DualMediaPlayer({
     }
   }
 
-  const handleTimeUpdate = (el: HTMLMediaElement) => {
-    if (!el.duration || !Number.isFinite(el.duration) || el.duration <= 0) return
-    const pct = Math.min(100, Math.round((el.currentTime / el.duration) * 100))
-    const bestPct = Math.max(progress, pct)
-    if (bestPct !== progress) {
-      setProgress(bestPct)
-    }
-
-    const reached70 = bestPct >= 70
-    if (reached70 && !completedFiredRef.current) {
-      completedFiredRef.current = true
-      lastSavedPctRef.current = bestPct
-      setCompleted(true)
-      onProgressChange?.(bestPct, true)
-      return
-    }
-
-    if (bestPct - lastSavedPctRef.current >= 15) {
-      lastSavedPctRef.current = bestPct
-      onProgressChange?.(bestPct, completedFiredRef.current)
-    }
-  }
-
-  const handlePauseOrEnd = (el: HTMLMediaElement) => {
-    if (!el.duration || !Number.isFinite(el.duration) || el.duration <= 0) return
-    const pct = Math.min(100, Math.round((el.currentTime / el.duration) * 100))
-    const bestPct = Math.max(progress, pct)
-    const isNowComplete = completedFiredRef.current || bestPct >= 70
-    if (isNowComplete) {
-      completedFiredRef.current = true
-      setCompleted(true)
-    }
-    if (bestPct > lastSavedPctRef.current || isNowComplete !== completed) {
-      lastSavedPctRef.current = bestPct
-      onProgressChange?.(bestPct, isNowComplete)
-    }
-  }
-
   if (!hasVideo && !hasAudio) {
     return (
-      <div className="rounded-2xl bg-[#FAF8F5] border border-dashed border-slate-300 p-6 flex items-center justify-center gap-2 text-sm text-slate-500">
-        <Video className="w-5 h-5 text-slate-400" />
-        <span>الشرح النصي والآيات جاهزة بالأسفل</span>
+      <div className="rounded-2xl bg-[#FAF8F5] border border-dashed border-slate-300 p-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-sm text-slate-600">
+        <div className="flex items-center gap-2">
+          <Video className="w-5 h-5 text-slate-400" />
+          <span>هذا الدرس نصي — اقرأ الملخص والمرفقات بالأسفل</span>
+        </div>
+        {!completed && isLoggedIn && (
+          <button
+            type="button"
+            onClick={() => {
+              completedFiredRef.current = true
+              setProgress(100)
+              setCompleted(true)
+              onProgressChange?.(100, true)
+            }}
+            className="px-4 py-2 min-h-[40px] rounded-xl bg-[#0F5132] text-white text-xs font-bold hover:bg-[#145A32]"
+          >
+            أتممت قراءة الدرس (فتح الدرس التالي)
+          </button>
+        )}
       </div>
     )
   }
@@ -173,8 +270,15 @@ export function DualMediaPlayer({
         youtubeEmbed ? (
           <div className="aspect-video w-full rounded-2xl overflow-hidden bg-slate-900 border border-slate-200 shadow-inner">
             <iframe
+              ref={ytIframeRef}
               src={youtubeEmbed}
               title={title}
+              onLoad={() => {
+                ytIframeRef.current?.contentWindow?.postMessage(
+                  JSON.stringify({ event: 'listening', id: lessonId }),
+                  '*'
+                )
+              }}
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               allowFullScreen
               className="w-full h-full"
@@ -190,9 +294,30 @@ export function DualMediaPlayer({
               preload="none"
               playsInline
               onLoadedMetadata={(e) => applyPendingSeek(e.currentTarget)}
-              onTimeUpdate={(e) => handleTimeUpdate(e.currentTarget)}
-              onPause={(e) => handlePauseOrEnd(e.currentTarget)}
-              onEnded={(e) => handlePauseOrEnd(e.currentTarget)}
+              onSeeking={() => {
+                lastMediaTimeRef.current = null
+              }}
+              onTimeUpdate={(e) =>
+                commitWatchedProgress(
+                  e.currentTarget.currentTime,
+                  e.currentTarget.duration,
+                  false
+                )
+              }
+              onPause={(e) =>
+                commitWatchedProgress(
+                  e.currentTarget.currentTime,
+                  e.currentTarget.duration,
+                  true
+                )
+              }
+              onEnded={(e) =>
+                commitWatchedProgress(
+                  e.currentTarget.currentTime,
+                  e.currentTarget.duration,
+                  true
+                )
+              }
               className="w-full h-full"
             />
           </div>
@@ -221,9 +346,30 @@ export function DualMediaPlayer({
               controls
               preload="none"
               onLoadedMetadata={(e) => applyPendingSeek(e.currentTarget)}
-              onTimeUpdate={(e) => handleTimeUpdate(e.currentTarget)}
-              onPause={(e) => handlePauseOrEnd(e.currentTarget)}
-              onEnded={(e) => handlePauseOrEnd(e.currentTarget)}
+              onSeeking={() => {
+                lastMediaTimeRef.current = null
+              }}
+              onTimeUpdate={(e) =>
+                commitWatchedProgress(
+                  e.currentTarget.currentTime,
+                  e.currentTarget.duration,
+                  false
+                )
+              }
+              onPause={(e) =>
+                commitWatchedProgress(
+                  e.currentTarget.currentTime,
+                  e.currentTarget.duration,
+                  true
+                )
+              }
+              onEnded={(e) =>
+                commitWatchedProgress(
+                  e.currentTarget.currentTime,
+                  e.currentTarget.duration,
+                  true
+                )
+              }
               className="w-full"
             />
           </div>
@@ -231,20 +377,24 @@ export function DualMediaPlayer({
       )}
 
       {/* Progress Bar & 70% Completion Indicator */}
-      {(isDirectVideo || hasAudio) && (
+      {(hasVideo || hasAudio) && (
         <div className="rounded-2xl bg-[#FAF8F5] border border-slate-200/80 px-4 py-3 space-y-2">
-          <div className="flex items-center justify-between text-xs font-bold">
+          <div className="flex items-center justify-between flex-wrap gap-2 text-xs font-bold">
             <span className="text-slate-700">
-              تقدمك في شرح الدرس: {progress}%
+              نسبة الاستماع/المشاهدة الفعلية: {progress}%
             </span>
             {completed ? (
               <span className="inline-flex items-center gap-1 text-[#0F5132]">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                مكتمل (الدرس التالي مفتوح)
+                مكتمل ٧٠٪+ (تم فتح الدرس التالي)
+              </span>
+            ) : !isLoggedIn ? (
+              <span className="text-amber-800">
+                سجّل دخولك لحفظ نسبة الـ ٧٠٪ وفتح الدرس التالي
               </span>
             ) : (
               <span className="text-slate-500">
-                أكمل ٧٠٪ لفتح الدرس التالي تلقائياً
+                أكمل ٧٠٪ من المشاهدة أو الاستماع لفتح الدرس التالي تلقائياً
               </span>
             )}
           </div>

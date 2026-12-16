@@ -1108,8 +1108,9 @@ DECLARE
   v_uid UUID := auth.uid();
   v_role TEXT;
   v_name TEXT;
+  v_target public.submissions%ROWTYPE;
+  v_conflict public.submissions%ROWTYPE;
   v_updated public.submissions%ROWTYPE;
-  v_existing public.submissions%ROWTYPE;
 BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'غير مصرح';
@@ -1123,40 +1124,135 @@ BEGIN
     RAISE EXCEPTION 'هذا الإجراء متاح للمصححين فقط';
   END IF;
 
+  SELECT * INTO v_target
+  FROM public.submissions
+  WHERE id = p_submission_id
+  FOR UPDATE;
+
+  IF v_target.id IS NULL THEN
+    RAISE EXCEPTION 'لم يتم العثور على التسجيل';
+  END IF;
+
+  -- Check if ANY submission for this SAME student & lesson is actively locked (<20m) by another Sheikh
+  SELECT * INTO v_conflict
+  FROM public.submissions
+  WHERE student_id = v_target.student_id
+    AND lesson_id = v_target.lesson_id
+    AND locked_by IS NOT NULL
+    AND locked_by <> v_uid
+    AND locked_at IS NOT NULL
+    AND locked_at >= NOW() - INTERVAL '20 minutes'
+  LIMIT 1;
+
+  IF v_conflict.id IS NOT NULL THEN
+    RETURN jsonb_build_object(
+      'acquired', false,
+      'locked_by', v_conflict.locked_by,
+      'locked_by_name', v_conflict.locked_by_name,
+      'locked_at', v_conflict.locked_at
+    );
+  END IF;
+
   UPDATE public.submissions
   SET locked_by = v_uid,
       locked_by_name = v_name,
       locked_at = NOW()
   WHERE id = p_submission_id
-    AND (
-      locked_by IS NULL
-      OR locked_by = v_uid
-      OR locked_at IS NULL
-      OR locked_at < NOW() - INTERVAL '20 minutes'
-    )
   RETURNING * INTO v_updated;
 
-  IF v_updated.id IS NOT NULL THEN
-    RETURN jsonb_build_object(
-      'acquired', true,
-      'locked_by', v_updated.locked_by,
-      'locked_by_name', v_updated.locked_by_name,
-      'locked_at', v_updated.locked_at
-    );
-  END IF;
-
-  SELECT * INTO v_existing FROM public.submissions WHERE id = p_submission_id;
   RETURN jsonb_build_object(
-    'acquired', false,
-    'locked_by', v_existing.locked_by,
-    'locked_by_name', v_existing.locked_by_name,
-    'locked_at', v_existing.locked_at
+    'acquired', true,
+    'locked_by', v_updated.locked_by,
+    'locked_by_name', v_updated.locked_by_name,
+    'locked_at', v_updated.locked_at
   );
 END;
 $$;
 
 REVOKE ALL ON FUNCTION public.acquire_submission_lock(UUID) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.acquire_submission_lock(UUID) TO authenticated;
+
+-- Strict DB-level guard: prevents a second Sheikh from saving a review/grade while another Sheikh holds an active (<20m) lock
+CREATE OR REPLACE FUNCTION public.enforce_submission_review_lock()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_conflict_name TEXT;
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  IF OLD.locked_by IS NOT NULL
+     AND OLD.locked_by <> auth.uid()
+     AND OLD.locked_at IS NOT NULL
+     AND OLD.locked_at >= NOW() - INTERVAL '20 minutes' THEN
+    RAISE EXCEPTION 'هذا التسجيل قيد المراجعة الآن بواسطة الشيخ % ولا يمكن تعديله في نفس الوقت', COALESCE(OLD.locked_by_name, 'آخر');
+  END IF;
+
+  SELECT locked_by_name INTO v_conflict_name
+  FROM public.submissions
+  WHERE student_id = OLD.student_id
+    AND lesson_id = OLD.lesson_id
+    AND locked_by IS NOT NULL
+    AND locked_by <> auth.uid()
+    AND locked_at IS NOT NULL
+    AND locked_at >= NOW() - INTERVAL '20 minutes'
+  LIMIT 1;
+
+  IF v_conflict_name IS NOT NULL THEN
+    RAISE EXCEPTION 'هذا الطالب يتم تصحيح تلاوته الآن في هذا الدرس بواسطة الشيخ %', v_conflict_name;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_enforce_submission_review_lock ON public.submissions;
+CREATE TRIGGER trg_enforce_submission_review_lock
+  BEFORE UPDATE ON public.submissions
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_submission_review_lock();
+
+CREATE OR REPLACE FUNCTION public.enforce_grade_review_lock()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_conflict_name TEXT;
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT locked_by_name INTO v_conflict_name
+  FROM public.submissions
+  WHERE student_id = NEW.student_id
+    AND lesson_id = NEW.lesson_id
+    AND locked_by IS NOT NULL
+    AND locked_by <> auth.uid()
+    AND locked_at IS NOT NULL
+    AND locked_at >= NOW() - INTERVAL '20 minutes'
+  LIMIT 1;
+
+  IF v_conflict_name IS NOT NULL THEN
+    RAISE EXCEPTION 'لا يمكن حفظ الدرجة لأن الشيخ % يصحح لهذا الطالب في نفس الدرس حالياً', v_conflict_name;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_enforce_grade_review_lock ON public.student_grades;
+CREATE TRIGGER trg_enforce_grade_review_lock
+  BEFORE INSERT OR UPDATE ON public.student_grades
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_grade_review_lock();
 
 -- Release review lock when leaving review without submitting
 CREATE OR REPLACE FUNCTION public.release_submission_lock(

@@ -66,16 +66,29 @@ function isLockActive(lockedAt: string | null, nowTs: number): boolean {
   return nowTs - new Date(lockedAt).getTime() < LOCK_TIMEOUT_MS
 }
 
-function isLockedByOther(
+function getStudentLessonLockOwner(
   sub: Submission,
+  allSubmissions: Submission[],
   currentUserId: string,
   nowTs: number
-): boolean {
-  return Boolean(
+): string | null {
+  if (
     sub.locked_by &&
-      sub.locked_by !== currentUserId &&
-      isLockActive(sub.locked_at, nowTs)
+    sub.locked_by !== currentUserId &&
+    isLockActive(sub.locked_at, nowTs)
+  ) {
+    return sub.locked_by_name || 'آخر'
+  }
+
+  const siblingLock = allSubmissions.find(
+    (other) =>
+      other.student_id === sub.student_id &&
+      other.lesson_id === sub.lesson_id &&
+      other.locked_by &&
+      other.locked_by !== currentUserId &&
+      isLockActive(other.locked_at, nowTs)
   )
+  return siblingLock ? siblingLock.locked_by_name || 'آخر' : null
 }
 
 interface SubmissionReviewPanelProps {
@@ -529,20 +542,43 @@ export function ReviewDashboard({
     void fetchData()
   }, [fetchData])
 
-  // Periodic refresh every 25s so 20-minute timeouts & other Sheikhs' locks stay live
+  // Live Realtime lock synchronization + 25s fallback refresh so Sheikhs see locks immediately
   useEffect(() => {
+    if (!supabase) return
+    const channel = supabase
+      .channel('submissions-review-locks')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'submissions' },
+        () => {
+          setNowTs(Date.now())
+          void fetchData()
+        }
+      )
+      .subscribe()
+
     const interval = window.setInterval(() => {
       setNowTs(Date.now())
       void fetchData()
     }, 25000)
-    return () => window.clearInterval(interval)
+
+    return () => {
+      window.clearInterval(interval)
+      void supabase?.removeChannel(channel)
+    }
   }, [fetchData])
 
   const handleStartReview = async (sub: Submission) => {
     if (!supabase) return
-    if (isLockedByOther(sub, currentUser.id, nowTs)) {
+    const lockOwnerName = getStudentLessonLockOwner(
+      sub,
+      submissions,
+      currentUser.id,
+      nowTs
+    )
+    if (lockOwnerName) {
       showToast(
-        `هذا التسجيل قيد المراجعة الآن بواسطة الشيخ ${sub.locked_by_name || ''}`,
+        `🔒 هذا الطالب قيد المراجعة الآن في هذا الدرس بواسطة الشيخ ${lockOwnerName}`,
         'warning'
       )
       return
@@ -710,12 +746,23 @@ export function ReviewDashboard({
     if (!found) return null
     if (
       (found.status === 'pending' || found.status === 'supervisor_checked') &&
-      isLockedByOther(found, currentUser.id, nowTs)
+      getStudentLessonLockOwner(found, submissions, currentUser.id, nowTs) !==
+        null
     ) {
       return null
     }
     return found
-  }, [displayedSubmissions, selectedId, currentUser.id, nowTs])
+  }, [displayedSubmissions, selectedId, submissions, currentUser.id, nowTs])
+
+  const assignmentLessons = useMemo(
+    () => visibleLessons.filter((l) => l.has_assignment),
+    [visibleLessons]
+  )
+
+  const normalLessons = useMemo(
+    () => visibleLessons.filter((l) => !l.has_assignment),
+    [visibleLessons]
+  )
 
   const currentLessonObj =
     lessons.find((l) => l.id === effectiveLessonId) ?? null
@@ -1003,84 +1050,90 @@ export function ReviewDashboard({
             </div>
           </div>
 
-          {/* Vertical Stacked Lesson Bars */}
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-5 space-y-3">
-            <h3 className="font-bold text-sm text-slate-600 mb-2">
-              الدروس ({visibleLessons.length}) — اضغط على أي درس لفتح شاشة التصحيح:
-            </h3>
+          {/* Two Separate Sections on the SAME Page: Assignment Lessons vs Normal Lessons */}
+          {visibleLessons.length === 0 ? (
+            <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-8 text-center text-sm text-slate-500">
+              لا توجد دروس في هذا الباب بعد.
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {/* SECTION A: Lessons WITH Assignment (دروس الواجب والتصحيح) */}
+              <div className="bg-white rounded-3xl border-2 border-[#0F5132]/25 shadow-xs p-5 space-y-3.5">
+                <div className="flex items-center justify-between flex-wrap gap-2 border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-3 h-3 rounded-full bg-[#0F5132]" />
+                    <h3 className="font-extrabold text-sm sm:text-base text-[#0F5132]">
+                      دروس تحتوي على واجب تلاوة للتصحيح ({assignmentLessons.length})
+                    </h3>
+                  </div>
+                  <span className="text-xs text-slate-500">
+                    اضغط على أي درس لتصحيح التلاوات ورصد الدرجات
+                  </span>
+                </div>
 
-            {visibleLessons.length === 0 ? (
-              <p className="text-center py-8 text-sm text-slate-500 bg-[#FAF8F5] rounded-2xl">
-                لا توجد دروس في هذا الباب بعد.
-              </p>
-            ) : (
-              <div className="space-y-2.5">
-                {visibleLessons.map((lesson) => {
-                  const lessonSubs = submissions.filter(
-                    (s) => s.lesson_id === lesson.id
-                  )
-                  const pendingCount = lessonSubs.filter(
-                    (s) =>
-                      s.status === 'pending' || s.status === 'supervisor_checked'
-                  ).length
-                  const reviewedCount = lessonSubs.filter(
-                    (s) =>
-                      s.status === 'approved' || s.status === 'needs_revision'
-                  ).length
-                  const recordedStudentIds = new Set(
-                    lessonSubs.map((s) => s.student_id)
-                  )
-                  const unrecordedCount = students.filter(
-                    (st) => !recordedStudentIds.has(st.id)
-                  ).length
+                {assignmentLessons.length === 0 ? (
+                  <p className="text-center py-6 text-xs sm:text-sm text-slate-500 bg-[#FAF8F5] rounded-2xl">
+                    لا توجد دروس عليها واجب تلاوة في هذا الباب حالياً.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {assignmentLessons.map((lesson) => {
+                      const lessonSubs = submissions.filter(
+                        (s) => s.lesson_id === lesson.id
+                      )
+                      const pendingCount = lessonSubs.filter(
+                        (s) =>
+                          s.status === 'pending' ||
+                          s.status === 'supervisor_checked'
+                      ).length
+                      const reviewedCount = lessonSubs.filter(
+                        (s) =>
+                          s.status === 'approved' ||
+                          s.status === 'needs_revision'
+                      ).length
+                      const recordedStudentIds = new Set(
+                        lessonSubs.map((s) => s.student_id)
+                      )
+                      const unrecordedCount = students.filter(
+                        (st) => !recordedStudentIds.has(st.id)
+                      ).length
 
-                  const watchedStudentIds = new Set(
-                    allProgress
-                      .filter((p) => p.lesson_id === lesson.id && p.completed)
-                      .map((p) => p.user_id)
-                  )
-                  const watchedCount = students.filter((st) =>
-                    watchedStudentIds.has(st.id)
-                  ).length
-                  const unwatchedCount = Math.max(
-                    0,
-                    students.length - watchedCount
-                  )
+                      const watchedStudentIds = new Set(
+                        allProgress
+                          .filter(
+                            (p) => p.lesson_id === lesson.id && p.completed
+                          )
+                          .map((p) => p.user_id)
+                      )
+                      const watchedCount = students.filter((st) =>
+                        watchedStudentIds.has(st.id)
+                      ).length
+                      const unwatchedCount = Math.max(
+                        0,
+                        students.length - watchedCount
+                      )
 
-                  return (
-                    <button
-                      key={lesson.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedLessonId(lesson.id)
-                        setSelectedId(null)
-                        setStudentViewTab(
-                          lesson.has_assignment ? 'pending' : 'watched'
-                        )
-                      }}
-                      className="w-full text-right p-4 rounded-2xl border border-slate-200 bg-[#FAF8F5]/70 hover:bg-emerald-50/50 hover:border-[#0F5132] transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 group"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="px-3 py-1.5 rounded-xl bg-[#0F5132] text-[#FDE68A] text-xs font-extrabold shrink-0">
-                          الدرس {lesson.order_index || lesson.level_order}
-                        </span>
-                        <span className="font-bold text-sm sm:text-base text-[#1E293B] group-hover:text-[#0F5132] truncate">
-                          {lesson.title}
-                        </span>
-                      </div>
+                      return (
+                        <button
+                          key={lesson.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedLessonId(lesson.id)
+                            setSelectedId(null)
+                            setStudentViewTab('pending')
+                          }}
+                          className="w-full text-right p-4 rounded-2xl border border-slate-200 bg-[#FAF8F5]/80 hover:bg-emerald-50/60 hover:border-[#0F5132] transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 group"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="px-3 py-1.5 rounded-xl bg-[#0F5132] text-[#FDE68A] text-xs font-extrabold shrink-0">
+                              الدرس {lesson.order_index || lesson.level_order}
+                            </span>
+                            <span className="font-bold text-sm sm:text-base text-[#1E293B] group-hover:text-[#0F5132] truncate">
+                              {lesson.title}
+                            </span>
+                          </div>
 
-                      <div className="flex items-center gap-2 flex-wrap shrink-0">
-                        {/* Always show watching/listening progress counts for ALL lessons */}
-                        <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-sky-50 text-sky-800 border border-sky-200">
-                          سمعوا الدرس: {watchedCount}
-                        </span>
-                        <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-900 border border-amber-200">
-                          لم يسمعوا: {unwatchedCount}
-                        </span>
-
-                        {/* Show recitation assignment counts ONLY when lesson has_assignment = true */}
-                        {lesson.has_assignment ? (
-                          <>
+                          <div className="flex items-center gap-2 flex-wrap shrink-0">
                             <span
                               className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
                                 pendingCount > 0
@@ -1096,21 +1149,91 @@ export function ReviewDashboard({
                             <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
                               لم يسجلوا: {unrecordedCount}
                             </span>
-                          </>
-                        ) : (
-                          <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-white text-slate-500 border border-slate-200">
-                            بدون واجب
-                          </span>
-                        )}
-
-                        <ChevronLeft className="w-5 h-5 text-slate-400 group-hover:text-[#0F5132] hidden sm:block" />
-                      </div>
-                    </button>
-                  )
-                })}
+                            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-sky-50 text-sky-800 border border-sky-200">
+                              سمعوا الدرس: {watchedCount} / {watchedCount + unwatchedCount}
+                            </span>
+                            <ChevronLeft className="w-5 h-5 text-slate-400 group-hover:text-[#0F5132] hidden sm:block" />
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+
+              {/* SECTION B: Normal Lessons WITHOUT Assignment (دروس عادية — شرح واستماع فقط) */}
+              <div className="bg-white rounded-3xl border border-[#C59B27]/40 shadow-xs p-5 space-y-3.5">
+                <div className="flex items-center justify-between flex-wrap gap-2 border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-3 h-3 rounded-full bg-[#D4AF37]" />
+                    <h3 className="font-extrabold text-sm sm:text-base text-[#1E293B]">
+                      دروس عادية — شرح واستماع فقط بدون واجب ({normalLessons.length})
+                    </h3>
+                  </div>
+                  <span className="text-xs text-slate-500">
+                    متابعة من سمع الدرس ومن لم يسمعه بعد
+                  </span>
+                </div>
+
+                {normalLessons.length === 0 ? (
+                  <p className="text-center py-6 text-xs sm:text-sm text-slate-500 bg-[#FAF8F5] rounded-2xl">
+                    لا توجد دروس بدون واجب في هذا الباب حالياً.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {normalLessons.map((lesson) => {
+                      const watchedStudentIds = new Set(
+                        allProgress
+                          .filter(
+                            (p) => p.lesson_id === lesson.id && p.completed
+                          )
+                          .map((p) => p.user_id)
+                      )
+                      const watchedCount = students.filter((st) =>
+                        watchedStudentIds.has(st.id)
+                      ).length
+                      const unwatchedCount = Math.max(
+                        0,
+                        students.length - watchedCount
+                      )
+
+                      return (
+                        <button
+                          key={lesson.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedLessonId(lesson.id)
+                            setSelectedId(null)
+                            setStudentViewTab('watched')
+                          }}
+                          className="w-full text-right p-4 rounded-2xl border border-slate-200 bg-[#FAF8F5]/70 hover:bg-amber-50/40 hover:border-[#C59B27] transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 group"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="px-3 py-1.5 rounded-xl bg-amber-100 text-amber-950 border border-[#D4AF37]/50 text-xs font-extrabold shrink-0">
+                              الدرس {lesson.order_index || lesson.level_order}
+                            </span>
+                            <span className="font-bold text-sm sm:text-base text-[#1E293B] group-hover:text-[#0F5132] truncate">
+                              {lesson.title}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2 flex-wrap shrink-0">
+                            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-sky-50 text-sky-800 border border-sky-200">
+                              سمعوا الدرس: {watchedCount}
+                            </span>
+                            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-900 border border-amber-200">
+                              لم يسمعوا: {unwatchedCount}
+                            </span>
+                            <ChevronLeft className="w-5 h-5 text-slate-400 group-hover:text-[#0F5132] hidden sm:block" />
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         /* STEP 3: Selected Lesson Grading Workspace */
@@ -1364,9 +1487,15 @@ export function ReviewDashboard({
                     const isPendingItem =
                       sub.status === 'pending' ||
                       sub.status === 'supervisor_checked'
-                    const lockedOther =
-                      isPendingItem &&
-                      isLockedByOther(sub, currentUser.id, nowTs)
+                    const lockOwnerName = isPendingItem
+                      ? getStudentLessonLockOwner(
+                          sub,
+                          submissions,
+                          currentUser.id,
+                          nowTs
+                        )
+                      : null
+                    const lockedOther = Boolean(lockOwnerName)
                     const lockedMe =
                       isPendingItem &&
                       sub.locked_by === currentUser.id &&
@@ -1419,7 +1548,7 @@ export function ReviewDashboard({
                             <Lock className="w-3.5 h-3.5 shrink-0" />
                             <span>
                               🔒 قيد المراجعة الآن بواسطة الشيخ{' '}
-                              {sub.locked_by_name || 'آخر'}
+                              {lockOwnerName || 'آخر'}
                             </span>
                           </div>
                         ) : (

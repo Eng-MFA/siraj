@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -86,15 +86,10 @@ export function LessonView({
     }
   }, [homeResetKey])
 
-  useEffect(() => {
-    if (!focusedLessonId || lessons.length === 0) return
-    const target = lessons.find((l) => l.id === focusedLessonId)
-    if (target) {
-      setSelectedChapterId(target.chapter_id ?? '__all__')
-      setSelectedLessonId(target.id)
-      onClearFocusedLesson?.()
-    }
-  }, [focusedLessonId, lessons, onClearFocusedLesson])
+  const isStaff =
+    currentUser?.role === 'teacher' ||
+    currentUser?.role === 'supervisor' ||
+    currentUser?.role === 'admin'
 
   const latestSubmissionByLesson = useMemo(() => {
     const map = new Map<string, Submission>()
@@ -110,6 +105,60 @@ export function LessonView({
     }
     return map
   }, [submissions])
+
+  const checkLessonUnlockedInList = useCallback(
+    (list: Lesson[], indexInList: number): boolean => {
+      if (isStaff || indexInList <= 0) return true
+      for (let i = 0; i < indexInList; i++) {
+        const prevLesson = list[i]
+        if (!prevLesson) continue
+        const prevDone =
+          Boolean(lessonProgressMap[prevLesson.id]?.completed) ||
+          latestSubmissionByLesson.get(prevLesson.id)?.status === 'approved'
+        if (!prevDone) return false
+      }
+      return true
+    },
+    [isStaff, lessonProgressMap, latestSubmissionByLesson]
+  )
+
+  useEffect(() => {
+    if (!focusedLessonId || lessons.length === 0) return
+    const target = lessons.find((l) => l.id === focusedLessonId)
+    if (target) {
+      const chId = target.chapter_id ?? '__all__'
+      const siblings = (
+        chId === '__all__'
+          ? lessons
+          : lessons.filter((l) => l.chapter_id === chId)
+      )
+        .slice()
+        .sort(
+          (a, b) =>
+            (a.order_index || a.level_order) - (b.order_index || b.level_order)
+        )
+      const targetIdx = siblings.findIndex((l) => l.id === target.id)
+      const unlocked = checkLessonUnlockedInList(siblings, targetIdx)
+
+      setSelectedChapterId(chId)
+      if (unlocked) {
+        setSelectedLessonId(target.id)
+      } else {
+        setSelectedLessonId(null)
+        showToast(
+          'يرجى إكمال الدروس السابقة بنسبة ٧٠٪ أولاً لفتح هذا الدرس بالترتيب',
+          'warning'
+        )
+      }
+      onClearFocusedLesson?.()
+    }
+  }, [
+    focusedLessonId,
+    lessons,
+    checkLessonUnlockedInList,
+    onClearFocusedLesson,
+    showToast,
+  ])
 
   const activeChapter = useMemo(() => {
     if (!selectedChapterId || selectedChapterId === '__all__') return null
@@ -135,24 +184,9 @@ export function LessonView({
     return lessons.find((l) => l.id === selectedLessonId) ?? null
   }, [lessons, selectedLessonId])
 
-  const isStaff =
-    currentUser?.role === 'teacher' ||
-    currentUser?.role === 'supervisor' ||
-    currentUser?.role === 'admin'
-
   // Strict sequential unlock: Lesson 0 is open; Lesson i opens only after EVERY previous lesson (0..i-1) is completed (70%+)
-  const isLessonUnlocked = (indexInChapter: number): boolean => {
-    if (isStaff || indexInChapter === 0) return true
-    for (let i = 0; i < indexInChapter; i++) {
-      const prevLesson = chapterLessons[i]
-      if (!prevLesson) continue
-      const prevDone =
-        Boolean(lessonProgressMap[prevLesson.id]?.completed) ||
-        latestSubmissionByLesson.get(prevLesson.id)?.status === 'approved'
-      if (!prevDone) return false
-    }
-    return true
-  }
+  const isLessonUnlocked = (indexInChapter: number): boolean =>
+    checkLessonUnlockedInList(chapterLessons, indexInChapter)
 
   const activeLessonIndex = activeLesson
     ? chapterLessons.findIndex((l) => l.id === activeLesson.id)
@@ -606,6 +640,7 @@ export function LessonView({
               initialCompleted={
                 lessonProgressMap[activeLesson.id]?.completed ?? false
               }
+              isLoggedIn={Boolean(currentUser)}
               onProgressChange={(pct, done) => {
                 if (currentUser) {
                   void onSaveLessonProgress(activeLesson.id, pct, done)
