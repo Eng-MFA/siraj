@@ -8,6 +8,7 @@ import {
   LogIn,
   LogOut,
   Megaphone,
+  Share2,
   Shield,
   ShieldAlert,
   UserCircle2,
@@ -25,6 +26,7 @@ import { ProfilePage } from './components/ProfilePage'
 import { PwaInstallBanner, usePwaInstall } from './components/PwaInstallBanner'
 import { ReviewDashboard } from './components/ReviewDashboard'
 import { SetupGuideCard } from './components/SetupGuideCard'
+import { SharePlatformModal } from './components/SharePlatformModal'
 import { StudentDashboard } from './components/StudentDashboard'
 import { ToastProvider, useToast } from './components/ToastProvider'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
@@ -59,6 +61,7 @@ function SirajPlatform() {
   } = usePwaInstall()
 
   const [showIosModal, setShowIosModal] = useState(false)
+  const [shareModalOpen, setShareModalOpen] = useState(false)
   const [authModalOpen, setAuthModalOpen] = useState(false)
   const [authModalTab, setAuthModalTab] = useState<'login' | 'register'>('login')
 
@@ -458,6 +461,16 @@ function SirajPlatform() {
               </button>
             )}
 
+            <button
+              type="button"
+              onClick={() => setShareModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-[#0F5132] bg-amber-50/80 hover:bg-amber-100 border border-[#D4AF37]/45 transition-colors cursor-pointer"
+              title="مشاركة منصة سراج مع الآخرين"
+            >
+              <Share2 className="w-4 h-4 text-[#C59B27]" />
+              مشاركة
+            </button>
+
             {canReview && (
               <button
                 type="button"
@@ -736,11 +749,11 @@ function SirajPlatform() {
       </main>
 
       {/* Sticky Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-1.5 py-1.5 flex items-center justify-around">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-1 py-1.5 flex items-center justify-around overflow-x-auto">
         <button
           type="button"
           onClick={handleGoHome}
-          className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold ${
+          className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold shrink-0 ${
             effectiveView === 'lessons' ? 'text-[#0F5132]' : 'text-slate-500'
           }`}
         >
@@ -752,7 +765,7 @@ function SirajPlatform() {
           <button
             type="button"
             onClick={() => setActiveView('student')}
-            className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold ${
+            className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold shrink-0 ${
               effectiveView === 'student' ? 'text-[#0F5132]' : 'text-slate-500'
             }`}
           >
@@ -761,11 +774,20 @@ function SirajPlatform() {
           </button>
         )}
 
+        <button
+          type="button"
+          onClick={() => setShareModalOpen(true)}
+          className="flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold text-[#0F5132] shrink-0"
+        >
+          <Share2 className="w-5 h-5 text-[#C59B27]" />
+          <span>مشاركة</span>
+        </button>
+
         {canReview && (
           <button
             type="button"
             onClick={() => setActiveView('review')}
-            className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold ${
+            className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold shrink-0 ${
               effectiveView === 'review' ? 'text-[#0F5132]' : 'text-slate-500'
             }`}
           >
@@ -779,7 +801,7 @@ function SirajPlatform() {
             <button
               type="button"
               onClick={() => setActiveView('curriculum')}
-              className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold ${
+              className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold shrink-0 ${
                 effectiveView === 'curriculum'
                   ? 'text-[#0F5132]'
                   : 'text-slate-500'
@@ -791,7 +813,7 @@ function SirajPlatform() {
             <button
               type="button"
               onClick={() => setActiveView('announcements')}
-              className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold ${
+              className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold shrink-0 ${
                 effectiveView === 'announcements'
                   ? 'text-[#0F5132]'
                   : 'text-slate-500'
@@ -807,7 +829,7 @@ function SirajPlatform() {
           <button
             type="button"
             onClick={() => setActiveView('admin')}
-            className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold ${
+            className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold shrink-0 ${
               effectiveView === 'admin' ? 'text-[#0F5132]' : 'text-slate-500'
             }`}
           >
@@ -816,6 +838,11 @@ function SirajPlatform() {
           </button>
         )}
       </nav>
+
+      <SharePlatformModal
+        isOpen={shareModalOpen}
+        onClose={() => setShareModalOpen(false)}
+      />
 
       <AuthModal
         isOpen={authModalOpen}
