@@ -882,6 +882,7 @@ CREATE TRIGGER trg_notify_submission_reviewed
 -- 8. FORGOT PASSWORD REQUEST & ADMIN PASSWORD RESET RPCs
 -- ============================================================================
 -- Callable by unauthenticated users when clicking "نسيت كلمة المرور"
+-- Returns TRUE only if the phone number is actually registered; returns FALSE (without notifying Admin) if not found.
 CREATE OR REPLACE FUNCTION public.request_password_reset(
   p_phone TEXT,
   p_note TEXT DEFAULT ''
@@ -898,19 +899,47 @@ DECLARE
   v_related_key TEXT;
   v_msg TEXT;
 BEGIN
-  v_clean_phone := REGEXP_REPLACE(TRIM(COALESCE(p_phone, '')), '[^0-9]', '', 'g');
+  -- Translate Eastern Arabic / Persian numerals to Western digits and strip non-digits
+  v_clean_phone := TRANSLATE(
+    TRIM(COALESCE(p_phone, '')),
+    '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹',
+    '01234567890123456789'
+  );
+  v_clean_phone := REGEXP_REPLACE(v_clean_phone, '[^0-9]', '', 'g');
+
+  -- Normalize Egyptian international prefix (+20 / 0020) to local 01...
+  IF v_clean_phone LIKE '0020%' AND LENGTH(v_clean_phone) >= 13 THEN
+    v_clean_phone := '0' || SUBSTRING(v_clean_phone FROM 5);
+  ELSIF v_clean_phone LIKE '201%' AND LENGTH(v_clean_phone) = 12 THEN
+    v_clean_phone := '0' || SUBSTRING(v_clean_phone FROM 3);
+  END IF;
+
   IF LENGTH(v_clean_phone) < 8 OR LENGTH(v_clean_phone) > 15 THEN
     RAISE EXCEPTION 'يرجى إدخال رقم موبايل صحيح';
   END IF;
 
   v_safe_note := LEFT(TRIM(COALESCE(p_note, '')), 150);
 
-  SELECT id, full_name, phone INTO v_user
-  FROM public.profiles
-  WHERE phone = v_clean_phone
+  -- Verify the phone number actually belongs to a registered account
+  SELECT p.id, p.full_name, p.phone INTO v_user
+  FROM public.profiles p
+  WHERE p.phone = v_clean_phone
   LIMIT 1;
 
-  v_related_key := COALESCE(v_user.id::TEXT, v_clean_phone);
+  IF v_user.id IS NULL THEN
+    SELECT p.id, p.full_name, p.phone INTO v_user
+    FROM public.profiles p
+    JOIN auth.users u ON u.id = p.id
+    WHERE LOWER(u.email) = LOWER(v_clean_phone || '@siraj.local')
+    LIMIT 1;
+  END IF;
+
+  -- Phone number is NOT registered: reject immediately without sending Admin notification
+  IF v_user.id IS NULL THEN
+    RETURN false;
+  END IF;
+
+  v_related_key := v_user.id::TEXT;
 
   -- Anti-spam rate limit: ignore duplicate reset requests within 15 minutes
   IF EXISTS (
@@ -923,11 +952,7 @@ BEGIN
     RETURN true;
   END IF;
 
-  IF v_user.id IS NOT NULL THEN
-    v_msg := 'طلب المستخدم «' || v_user.full_name || '» (رقم: ' || v_user.phone || ') إعادة تعيين كلمة المرور.';
-  ELSE
-    v_msg := 'ورد طلب نسيت كلمة المرور للرقم (' || v_clean_phone || ').';
-  END IF;
+  v_msg := 'طلب المستخدم «' || v_user.full_name || '» (رقم: ' || v_user.phone || ') استعادة كلمة المرور.';
 
   IF NULLIF(v_safe_note, '') IS NOT NULL THEN
     v_msg := v_msg || ' ملاحظة: ' || v_safe_note;

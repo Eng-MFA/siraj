@@ -1,5 +1,15 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowRight, KeyRound, Loader2, Phone, Send, User, X } from 'lucide-react'
+import {
+  AlertCircle,
+  ArrowRight,
+  KeyRound,
+  Loader2,
+  Phone,
+  Send,
+  User,
+  UserPlus,
+  X,
+} from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { phoneToSirajEmail, validateArabPhone } from '../utils/phoneAuth'
 import { BrandLogo } from './BrandLogo'
@@ -37,6 +47,7 @@ export function AuthModal({
   const [rememberMe, setRememberMe] = useState(true)
   const [resetNote, setResetNote] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [phoneNotFound, setPhoneNotFound] = useState(false)
   const [resetSent, setResetSent] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
 
@@ -45,6 +56,7 @@ export function AuthModal({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
     setError(null)
+    setPhoneNotFound(false)
 
     if (!supabase) {
       setError('لم يتم إعداد اتصال Supabase بعد.')
@@ -60,17 +72,28 @@ export function AuthModal({
     if (tab === 'forgot') {
       setIsLoading(true)
       try {
-        const { error: rpcError } = await supabase.rpc('request_password_reset', {
-          p_phone: phoneCheck.normalized,
-          p_note: resetNote.trim(),
-        })
+        const { data: isRegistered, error: rpcError } = await supabase.rpc(
+          'request_password_reset',
+          {
+            p_phone: phoneCheck.normalized,
+            p_note: resetNote.trim(),
+          }
+        )
         if (rpcError) {
           setError(rpcError.message)
           return
         }
+        if (isRegistered === false) {
+          setPhoneNotFound(true)
+          showToast(
+            'هذا الرقم غير مسجل على المنصة، من فضلك أنشئ حساباً جديداً',
+            'warning'
+          )
+          return
+        }
         setResetSent(true)
         showToast(
-          'تم إرسال إشعار لمدير المنصة لتغيير كلمة المرور والتواصل معك',
+          'تم إرسال طلب استعادة كلمة المرور إلى إدارة المنصة بنجاح',
           'success'
         )
       } finally {
@@ -195,7 +218,11 @@ export function AuthModal({
         <div className="flex flex-col items-center text-center pt-1">
           <BrandLogo size="md" />
           <p className="text-xs text-slate-500 mt-2">
-            دخول سريع برقم الموبايل وكلمة المرور بدون رسائل تحقق
+            {tab === 'forgot'
+              ? 'أدخل رقم الموبايل المسجل لدينا لإرسال طلب استعادة كلمة المرور'
+              : tab === 'register'
+                ? 'أنشئ حسابك مجاناً وابدأ رحلتك في تعلم أحكام التجويد وإتقان التلاوة'
+                : 'سجّل دخولك برقم الموبايل وكلمة المرور لمتابعة دروسك وتلاواتك'}
           </p>
         </div>
 
@@ -207,6 +234,7 @@ export function AuthModal({
               onClick={() => {
                 setTab('login')
                 setError(null)
+                setPhoneNotFound(false)
               }}
               className={`py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-all ${
                 tab === 'login'
@@ -221,6 +249,7 @@ export function AuthModal({
               onClick={() => {
                 setTab('register')
                 setError(null)
+                setPhoneNotFound(false)
               }}
               className={`py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-all ${
                 tab === 'register'
@@ -241,6 +270,7 @@ export function AuthModal({
               onClick={() => {
                 setTab('login')
                 setError(null)
+                setPhoneNotFound(false)
                 setResetSent(false)
               }}
               className="inline-flex items-center gap-1 text-xs font-bold text-slate-600 hover:text-[#0F5132]"
@@ -257,17 +287,48 @@ export function AuthModal({
           </div>
         )}
 
+        {tab === 'forgot' && phoneNotFound && (
+          <div className="p-4 rounded-2xl bg-amber-50 border-2 border-[#C59B27]/60 text-amber-950 space-y-3">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-5 h-5 text-[#C59B27] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="text-xs sm:text-sm font-extrabold text-[#1E293B]">
+                  هذا الرقم غير موجود على المنصة
+                </p>
+                <p className="text-xs leading-relaxed text-slate-700">
+                  لم نجد حساباً مسجلاً بهذا الرقم. من فضلك تأكد من كتابة الرقم بشكل
+                  صحيح، أو أنشئ حساباً جديداً الآن بكل سهولة.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setTab('register')
+                setError(null)
+                setPhoneNotFound(false)
+                setResetSent(false)
+              }}
+              className="w-full py-2.5 min-h-[42px] rounded-xl bg-[#0F5132] hover:bg-[#145A32] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+            >
+              <UserPlus className="w-4 h-4 text-[#FDE68A]" />
+              <span>إنشاء حساب جديد بهذا الرقم</span>
+            </button>
+          </div>
+        )}
+
         {tab === 'forgot' && resetSent ? (
-          <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-[#0F5132] text-sm space-y-2 text-center">
-            <p className="font-bold">تم إرسال طلبك بنجاح!</p>
+          <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-[#0F5132] text-sm space-y-2.5 text-center">
+            <p className="font-extrabold">تم استلام طلب استعادة كلمة المرور بنجاح!</p>
             <p className="text-xs leading-relaxed text-slate-700">
-              وصل إشعار فوري إلى مدير المنصة برقم موبايلك. سيقوم بتعيين كلمة مرور
-              جديدة وإرسالها لك قريباً.
+              تم التحقق من رقمك وإرسال إشعار فوري إلى إدارة منصة سراج، وسيتم تعيين
+              كلمة مرور جديدة والتواصل معك في أقرب وقت.
             </p>
             <button
               type="button"
               onClick={() => {
                 setTab('login')
+                setPhoneNotFound(false)
                 setResetSent(false)
               }}
               className="mt-2 px-4 py-2 rounded-xl bg-[#0F5132] text-white text-xs font-bold"
@@ -331,7 +392,10 @@ export function AuthModal({
                   required
                   dir="ltr"
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  onChange={(e) => {
+                    setPhone(e.target.value)
+                    if (phoneNotFound) setPhoneNotFound(false)
+                  }}
                   placeholder="01012345678"
                   className="w-full pr-10 pl-4 py-3 min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0F5132] focus:ring-2 focus:ring-[#0F5132]/20 outline-none text-sm text-right"
                 />
@@ -341,13 +405,13 @@ export function AuthModal({
             {tab === 'forgot' ? (
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-slate-700">
-                  ملاحظة للأدمن (اختياري)
+                  ملاحظة لإدارة المنصة (اختياري)
                 </label>
                 <input
                   type="text"
                   value={resetNote}
                   onChange={(e) => setResetNote(e.target.value)}
-                  placeholder="مثال: اسمك الثلاثي أو أي توضيح"
+                  placeholder="مثال: الاسم المسجل أو وسيلة التواصل لتسهيل مراجعة طلبك"
                   className="w-full px-4 py-3 min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0F5132] outline-none text-sm"
                 />
               </div>
@@ -363,6 +427,7 @@ export function AuthModal({
                       onClick={() => {
                         setTab('forgot')
                         setError(null)
+                        setPhoneNotFound(false)
                         setResetSent(false)
                       }}
                       className="text-xs font-bold text-[#C59B27] hover:underline"
@@ -411,12 +476,12 @@ export function AuthModal({
               {tab === 'forgot' ? (
                 <>
                   <Send className="w-4 h-4" />
-                  إرسال طلب استعادة كلمة المرور للأدمن
+                  إرسال طلب استعادة كلمة المرور
                 </>
               ) : tab === 'login' ? (
-                'دخول إلى المنصة'
+                'تسجيل الدخول إلى المنصة'
               ) : (
-                'إنشاء حساب طالب جديد'
+                'إنشاء حساب جديد'
               )}
             </button>
           </form>
