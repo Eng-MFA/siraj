@@ -20,6 +20,7 @@ import { CurriculumManager } from './components/CurriculumManager'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { LessonView } from './components/LessonView'
 import { NotificationsBell } from './components/NotificationsBell'
+import { PlatformAlertBanner } from './components/PlatformAlertBanner'
 import { ProfilePage } from './components/ProfilePage'
 import { PwaInstallBanner, usePwaInstall } from './components/PwaInstallBanner'
 import { ReviewDashboard } from './components/ReviewDashboard'
@@ -75,13 +76,19 @@ function SirajPlatform() {
   const [isLoadingSubmissions, setIsLoadingSubmissions] = useState(false)
   const [activeView, setActiveView] = useState<ActiveView>('lessons')
   const [announcementRefreshKey, setAnnouncementRefreshKey] = useState(0)
+  const [platformAlertRefreshKey, setPlatformAlertRefreshKey] = useState(0)
   const [homeResetKey, setHomeResetKey] = useState(0)
 
   // Deep-link focus states from notifications
   const [focusedLessonId, setFocusedLessonId] = useState<string | null>(null)
   const [focusedSubmissionId, setFocusedSubmissionId] = useState<string | null>(null)
   const [adminInitialTab, setAdminInitialTab] = useState<
-    'staff' | 'users' | 'chapters' | 'lessons' | 'announcements'
+    | 'staff'
+    | 'users'
+    | 'chapters'
+    | 'lessons'
+    | 'announcements'
+    | 'platform_alerts'
   >('staff')
 
   const fetchChapters = useCallback(async () => {
@@ -597,6 +604,8 @@ function SirajPlatform() {
           onCloseIosModal={() => setShowIosModal(false)}
         />
 
+        <PlatformAlertBanner refreshTrigger={platformAlertRefreshKey} />
+
         {profile && (
           <div className="sm:hidden flex items-center justify-between bg-white rounded-2xl border border-slate-200 px-4 py-2.5">
             <span className="text-xs font-bold text-[#1E293B]">
@@ -716,6 +725,9 @@ function SirajPlatform() {
                 onLessonsUpdated={fetchLessons}
                 onAnnouncementChanged={() =>
                   setAnnouncementRefreshKey((k) => k + 1)
+                }
+                onPlatformAlertChanged={() =>
+                  setPlatformAlertRefreshKey((k) => k + 1)
                 }
               />
             )}

@@ -46,16 +46,24 @@ import {
 import { phoneToSirajEmail, validateArabPhone } from '../utils/phoneAuth'
 import { AnnouncementsManager } from './AnnouncementsManager'
 import { CurriculumManager } from './CurriculumManager'
+import { PlatformAlertsManager } from './PlatformAlertsManager'
 import { useToast } from './ToastProvider'
 
 interface AdminDashboardProps {
   currentUser: Profile
   chapters: Chapter[]
   lessons: Lesson[]
-  initialTab?: 'staff' | 'users' | 'chapters' | 'lessons' | 'announcements'
+  initialTab?:
+    | 'staff'
+    | 'users'
+    | 'chapters'
+    | 'lessons'
+    | 'announcements'
+    | 'platform_alerts'
   onChaptersUpdated: () => Promise<void>
   onLessonsUpdated: () => Promise<void>
   onAnnouncementChanged: () => void
+  onPlatformAlertChanged?: () => void
 }
 
 interface CreatedStaffCredentials {
@@ -73,10 +81,17 @@ export function AdminDashboard({
   onChaptersUpdated,
   onLessonsUpdated,
   onAnnouncementChanged,
+  onPlatformAlertChanged,
 }: AdminDashboardProps) {
   const { showToast } = useToast()
   const [tab, setTab] = useState<
-    'staff' | 'users' | 'chapters' | 'lessons' | 'data' | 'announcements'
+    | 'staff'
+    | 'users'
+    | 'chapters'
+    | 'lessons'
+    | 'data'
+    | 'announcements'
+    | 'platform_alerts'
   >(initialTab)
 
   useEffect(() => {
@@ -554,6 +569,19 @@ export function AdminDashboard({
         >
           <Megaphone className="w-4 h-4" />
           الإعلانات والتنويهات
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('platform_alerts')}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-xs sm:text-sm font-bold transition-colors ${
+            tab === 'platform_alerts'
+              ? 'bg-[#0F5132] text-white'
+              : 'text-[#0F5132] bg-emerald-50/70 hover:bg-emerald-100 border border-[#D4AF37]/40'
+          }`}
+        >
+          <Sparkles className="w-4 h-4 text-[#C59B27]" />
+          تنبيه المنصة الرسمي
         </button>
       </div>
 
@@ -1125,6 +1153,11 @@ export function AdminDashboard({
           currentUser={currentUser}
           onChanged={onAnnouncementChanged}
         />
+      )}
+
+      {/* 7. Official Platform Alert Manager (Admin-Only) */}
+      {tab === 'platform_alerts' && (
+        <PlatformAlertsManager onChanged={onPlatformAlertChanged} />
       )}
 
       {/* Modal: Confirm Delete User Account */}

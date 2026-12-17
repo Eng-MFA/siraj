@@ -147,6 +147,25 @@ export interface Announcement {
   author?: Pick<Profile, 'id' | 'full_name' | 'role'> | null
 }
 
+export interface PlatformAlertLink {
+  id: string
+  label: string
+  url: string
+}
+
+export interface PlatformAlert {
+  id: string
+  title: string
+  message: string
+  bg_color: string
+  text_color: string
+  accent_color: string
+  links: PlatformAlertLink[]
+  is_active: boolean
+  expires_at: string | null
+  created_at: string
+}
+
 export interface AppNotification {
   id: string
   recipient_id: string

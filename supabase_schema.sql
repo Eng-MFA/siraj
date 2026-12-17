@@ -642,6 +642,65 @@ CREATE POLICY "announcements_delete_staff"
   );
 
 -- ============================================================================
+-- 6B. PLATFORM ALERTS TABLE (تنبيه رسمي باسم منصة سراج — يتحكم به الأدمن فقط ويظهر للجميع)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.platform_alerts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  message TEXT NOT NULL DEFAULT '',
+  bg_color TEXT NOT NULL DEFAULT '#0F5132',
+  text_color TEXT NOT NULL DEFAULT '#FAF8F5',
+  accent_color TEXT NOT NULL DEFAULT '#D4AF37',
+  links JSONB NOT NULL DEFAULT '[]'::jsonb,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  expires_at TIMESTAMPTZ NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_platform_alerts_active ON public.platform_alerts(is_active, expires_at, created_at DESC);
+
+ALTER TABLE public.platform_alerts ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "platform_alerts_select_everyone" ON public.platform_alerts;
+CREATE POLICY "platform_alerts_select_everyone"
+  ON public.platform_alerts FOR SELECT
+  TO anon, authenticated
+  USING (
+    (is_active = true AND (expires_at IS NULL OR expires_at > NOW()))
+    OR public.current_user_role() = 'admin'
+  );
+
+DROP POLICY IF EXISTS "platform_alerts_insert_admin_only" ON public.platform_alerts;
+CREATE POLICY "platform_alerts_insert_admin_only"
+  ON public.platform_alerts FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    public.current_user_role() = 'admin'
+    AND public.current_user_is_active()
+  );
+
+DROP POLICY IF EXISTS "platform_alerts_update_admin_only" ON public.platform_alerts;
+CREATE POLICY "platform_alerts_update_admin_only"
+  ON public.platform_alerts FOR UPDATE
+  TO authenticated
+  USING (
+    public.current_user_role() = 'admin'
+    AND public.current_user_is_active()
+  )
+  WITH CHECK (
+    public.current_user_role() = 'admin'
+  );
+
+DROP POLICY IF EXISTS "platform_alerts_delete_admin_only" ON public.platform_alerts;
+CREATE POLICY "platform_alerts_delete_admin_only"
+  ON public.platform_alerts FOR DELETE
+  TO authenticated
+  USING (
+    public.current_user_role() = 'admin'
+    AND public.current_user_is_active()
+  );
+
+-- ============================================================================
 -- 7. NOTIFICATIONS TABLE & AUTOMATIC NOTIFICATION TRIGGERS
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS public.notifications (
