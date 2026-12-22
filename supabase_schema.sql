@@ -1547,14 +1547,18 @@ CREATE POLICY "covers_delete_staff"
     AND public.current_user_is_active()
   );
 
--- Public storage bucket for Lesson Attachments (PDFs & Images)
+-- Public storage bucket for Lesson Attachments (PDFs, Images & Assignment Model Audio)
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES (
   'lesson_materials',
   'lesson_materials',
   true,
-  15728640,
-  ARRAY['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/gif']
+  20971520,
+  ARRAY[
+    'application/pdf',
+    'image/jpeg', 'image/png', 'image/webp', 'image/gif',
+    'audio/webm', 'audio/ogg', 'audio/mp4', 'audio/x-m4a', 'audio/mpeg', 'audio/wav', 'audio/aac'
+  ]
 )
 ON CONFLICT (id) DO UPDATE
   SET public = true,

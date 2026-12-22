@@ -487,12 +487,20 @@ export function AssignmentsView({
 
           {/* Step-by-step micro guide */}
           <ol className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2">
-            {[
-              '١. اقرأ الآيات جيداً',
-              '٢. اضغط بدء التسجيل',
-              '٣. استمع للتسجيل للمراجعة',
-              '٤. اضغط إرسال الواجب',
-            ].map((step) => (
+            {(activeLesson.audio_url
+              ? [
+                  '١. استمع للتلاوة النموذجية',
+                  '٢. اقرأ الآيات بتأنٍّ',
+                  '٣. سجّل تلاوتك مثل النموذج',
+                  '٤. استمع لتسجيلك ثم أرسل الواجب',
+                ]
+              : [
+                  '١. اقرأ الآيات جيداً',
+                  '٢. اضغط بدء التسجيل',
+                  '٣. استمع للتسجيل للمراجعة',
+                  '٤. اضغط إرسال الواجب',
+                ]
+            ).map((step) => (
               <li
                 key={step}
                 className="px-3.5 py-2.5 rounded-xl bg-[#F8F7F3] border border-[#E5E2D9] text-xs sm:text-sm font-bold text-[#202B24] text-center"
@@ -503,8 +511,38 @@ export function AssignmentsView({
           </ol>
         </section>
 
-        {/* Required Verses + Recording Workspace */}
+        {/* Required Verses + Model Audio + Recording Workspace */}
         <section className="bg-white rounded-3xl border-2 border-[#C6A334]/50 shadow-2xs p-5 sm:p-7 space-y-6">
+          {/* Model Recitation Audio Clip */}
+          {activeLesson.audio_url && (
+            <div className="rounded-2xl bg-emerald-50/55 border border-[#145B36]/25 p-4 sm:p-5 space-y-3">
+              <div className="space-y-1">
+                <h2 className="text-base sm:text-lg font-extrabold text-[#145B36] flex items-center gap-2">
+                  <Headphones className="w-5 h-5 text-[#C6A334] shrink-0" />
+                  <span>استمع للتلاوة النموذجية أولاً ثم اقرأ وسجّل مثلها</span>
+                </h2>
+                {unlocked && (
+                  <p className="text-xs sm:text-sm text-[#526058]">
+                    يمكنك إبطاء السرعة (0.75x) أو إعادة التشغيل أثناء متابعة الآيات بالأسفل.
+                  </p>
+                )}
+              </div>
+
+              {unlocked ? (
+                <WaveformPlayer
+                  audioSource={activeLesson.audio_url}
+                  label="المقطع الصوتي النموذجي للواجب"
+                  allowSpeedControl
+                  height={56}
+                />
+              ) : (
+                <p className="text-xs sm:text-sm text-[#8B6914] font-semibold bg-amber-50 border border-[#C6A334]/50 rounded-xl px-3.5 py-2.5">
+                  يحتوي هذا الواجب على مقطع صوتي نموذجي للاستماع — سيظهر فور إتمام الدروس المطلوبة وفتح الواجب.
+                </p>
+              )}
+            </div>
+          )}
+
           {activeLesson.quran_text && (
             <div className="space-y-4">
               <div className="flex items-center justify-between flex-wrap gap-3">
@@ -901,6 +939,12 @@ export function AssignmentsView({
                       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[#145B36] text-xs font-extrabold font-mono">
                         <Award className="w-3.5 h-3.5 text-[#C6A334]" />
                         {grade.score}/{grade.max_score}
+                      </span>
+                    )}
+                    {lesson.audio_url && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[#145B36] text-xs font-bold">
+                        <Headphones className="w-3.5 h-3.5 text-[#C6A334]" />
+                        يتضمن تلاوة نموذجية للاستماع
                       </span>
                     )}
                   </div>

@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Edit3,
   FileText,
+  Headphones,
   ImagePlus,
   Layers,
   Link2,
@@ -15,10 +16,12 @@ import {
   Search,
   Trash2,
   Unlock,
+  Upload,
   X,
 } from 'lucide-react'
 import {
   supabase,
+  uploadAssignmentAudio,
   uploadCoverImage,
   uploadLessonAttachment,
 } from '../lib/supabase'
@@ -37,6 +40,8 @@ import {
 } from '../utils/formatters'
 import { useToast } from './ToastProvider'
 import { ConfirmDialog } from './ui/ConfirmDialog'
+import { VoiceRecorder } from './VoiceRecorder'
+import { WaveformPlayer } from './WaveformPlayer'
 
 interface CurriculumManagerProps {
   chapters: Chapter[]
@@ -160,6 +165,9 @@ export function CurriculumManager({
   const [assignmentTitle, setAssignmentTitle] = useState('')
   const [assignmentDesc, setAssignmentDesc] = useState('')
   const [assignmentQuran, setAssignmentQuran] = useState('')
+  const [assignmentAudioUrl, setAssignmentAudioUrl] = useState('')
+  const [isUploadingAssAudio, setIsUploadingAssAudio] = useState(false)
+  const [showAssRecorder, setShowAssRecorder] = useState(false)
   const [requiredLessonIds, setRequiredLessonIds] = useState<string[]>([])
   const [prereqChapterFilter, setPrereqChapterFilter] = useState<string>('all')
   const [assignmentAttachments, setAssignmentAttachments] = useState<
@@ -435,6 +443,8 @@ export function CurriculumManager({
     setAssignmentTitle('')
     setAssignmentDesc('')
     setAssignmentQuran('')
+    setAssignmentAudioUrl('')
+    setShowAssRecorder(false)
     setRequiredLessonIds([])
     setPrereqChapterFilter('all')
     setAssignmentAttachments([])
@@ -450,8 +460,50 @@ export function CurriculumManager({
     setAssignmentTitle(item.title)
     setAssignmentDesc(item.description)
     setAssignmentQuran(item.quran_text)
+    setAssignmentAudioUrl(item.audio_url ?? '')
+    setShowAssRecorder(false)
     setRequiredLessonIds(getRequiredLessonIds(item))
     setAssignmentAttachments(getVisibleAttachments(item))
+  }
+
+  const handleUploadAssignmentAudioFile = async (
+    e: ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+
+    setIsUploadingAssAudio(true)
+    try {
+      const publicUrl = await uploadAssignmentAudio(file)
+      setAssignmentAudioUrl(publicUrl)
+      setShowAssRecorder(false)
+      showToast('تم رفع المقطع الصوتي النموذجي للواجب بنجاح', 'success')
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'تعذر رفع المقطع الصوتي',
+        'error'
+      )
+    } finally {
+      setIsUploadingAssAudio(false)
+    }
+  }
+
+  const handleRecordAssignmentAudio = async (blob: Blob) => {
+    setIsUploadingAssAudio(true)
+    try {
+      const publicUrl = await uploadAssignmentAudio(blob)
+      setAssignmentAudioUrl(publicUrl)
+      setShowAssRecorder(false)
+      showToast('تم تسجيل وحفظ المقطع الصوتي النموذجي للواجب بنجاح', 'success')
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'تعذر حفظ التسجيل الصوتي',
+        'error'
+      )
+    } finally {
+      setIsUploadingAssAudio(false)
+    }
   }
 
   const handleAddAssUrlAttachment = () => {
@@ -514,7 +566,7 @@ export function CurriculumManager({
         title: assignmentTitle.trim(),
         description: assignmentDesc.trim(),
         video_url: null,
-        audio_url: null,
+        audio_url: assignmentAudioUrl.trim() || null,
         thumbnail_url: null,
         item_type: 'assignment',
         required_lesson_ids: cleanReqIds,
@@ -1373,6 +1425,95 @@ export function CurriculumManager({
                 />
               </div>
 
+              {/* MODEL RECITATION AUDIO CLIP FOR THE ASSIGNMENT */}
+              <div className="rounded-2xl bg-emerald-50/50 border-2 border-[#145B36]/25 p-4 space-y-3">
+                <div className="space-y-0.5">
+                  <p className="text-sm font-extrabold text-[#145B36] flex items-center gap-1.5">
+                    <Headphones className="w-4 h-4 text-[#C6A334]" />
+                    المقطع الصوتي النموذجي للواجب (اختياري)
+                  </p>
+                  <p className="text-xs text-[#526058]">
+                    سجّل التلاوة بصوتك أو ارفع ملفاً صوتياً ليسمعه الطالب أولاً ثم يقرأ الآيات ويسجّل مثله.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isUploadingAssAudio}
+                    onClick={() => setShowAssRecorder((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] rounded-xl text-xs font-bold border transition-colors cursor-pointer disabled:opacity-50 ${
+                      showAssRecorder
+                        ? 'bg-[#145B36] text-white border-[#145B36]'
+                        : 'bg-white border-[#145B36]/40 text-[#145B36] hover:bg-emerald-50'
+                    }`}
+                  >
+                    <Mic className="w-4 h-4" />
+                    {showAssRecorder ? 'إخفاء المسجل' : 'تسجيل بصوتك الآن'}
+                  </button>
+
+                  <label className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] rounded-xl bg-amber-50 border border-[#C6A334]/60 text-[#8B6914] text-xs font-bold cursor-pointer hover:bg-amber-100">
+                    {isUploadingAssAudio ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Upload className="w-4 h-4" />
+                    )}
+                    <span>
+                      {isUploadingAssAudio
+                        ? 'جاري رفع الصوت...'
+                        : 'رفع ملف صوتي من الجهاز'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="audio/*"
+                      disabled={isUploadingAssAudio}
+                      onChange={(e) => void handleUploadAssignmentAudioFile(e)}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {showAssRecorder && (
+                  <VoiceRecorder
+                    compact
+                    disabled={isUploadingAssAudio}
+                    submitLabel="اعتماد التسجيل للواجب"
+                    onSubmit={async (blob) => {
+                      await handleRecordAssignmentAudio(blob)
+                    }}
+                  />
+                )}
+
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={assignmentAudioUrl}
+                  onChange={(e) => setAssignmentAudioUrl(e.target.value)}
+                  placeholder="أو الصق رابط صوتي مباشر https://... (MP3 / M4A / R2)"
+                  className="w-full px-3.5 py-2.5 min-h-[42px] rounded-xl border border-[#CFCBC0] bg-white text-xs text-right"
+                />
+
+                {assignmentAudioUrl.trim() && (
+                  <div className="space-y-2 pt-1">
+                    <WaveformPlayer
+                      audioSource={assignmentAudioUrl.trim()}
+                      label="معاينة التلاوة النموذجية للواجب"
+                      height={44}
+                      compact
+                      allowSpeedControl
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setAssignmentAudioUrl('')}
+                      className="inline-flex items-center gap-1 text-xs font-bold text-[#C62828] hover:underline cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      إزالة المقطع الصوتي من الواجب
+                    </button>
+                  </div>
+                )}
+              </div>
+
               {/* PREREQUISITE LESSONS CHECKLIST */}
               <div className="rounded-2xl bg-[#F8F7F3] border-2 border-[#145B36]/25 p-4 space-y-3">
                 <div className="flex items-start justify-between gap-2 flex-wrap">
@@ -1658,6 +1799,12 @@ export function CurriculumManager({
                           {chapterTitleName && (
                             <span className="px-2 py-0.5 rounded-lg bg-white border border-[#E5E2D9] text-[#526058] text-[11px] font-bold">
                               باب {chapterTitleName}
+                            </span>
+                          )}
+                          {item.audio_url && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[#145B36] text-[11px] font-bold">
+                              <Headphones className="w-3 h-3" />
+                              تلاوة نموذجية صوتية
                             </span>
                           )}
                         </div>

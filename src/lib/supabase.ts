@@ -38,6 +38,8 @@ export function createEphemeralSupabaseClient(): SupabaseClient {
 }
 
 export function getExtensionFromMime(mimeType: string): string {
+  if (mimeType.includes('mpeg') || mimeType.includes('mp3')) return 'mp3'
+  if (mimeType.includes('aac')) return 'aac'
   if (mimeType.includes('mp4') || mimeType.includes('m4a')) return 'm4a'
   if (mimeType.includes('ogg')) return 'ogg'
   if (mimeType.includes('wav')) return 'wav'
@@ -177,6 +179,59 @@ export async function uploadLessonAttachment(file: File): Promise<string> {
 
   if (error) {
     throw new Error(`فشل رفع المرفق: ${error.message}`)
+  }
+
+  const { data } = supabase.storage.from('lesson_materials').getPublicUrl(filePath)
+  return data.publicUrl
+}
+
+/**
+ * Uploads an assignment model recitation audio clip (recorded Blob or uploaded File)
+ * to the public 'lesson_materials' bucket and returns its public URL.
+ */
+export async function uploadAssignmentAudio(fileOrBlob: File | Blob): Promise<string> {
+  if (!supabase) {
+    throw new Error('عميل Supabase غير مهيأ')
+  }
+  if (fileOrBlob.size > 20 * 1024 * 1024) {
+    throw new Error('حجم الملف الصوتي يجب أن لا يتجاوز 20 ميجابايت')
+  }
+
+  const rawMime = (fileOrBlob.type || 'audio/webm').split(';')[0].trim().toLowerCase()
+  const baseMime =
+    rawMime.startsWith('audio/')
+      ? rawMime
+      : 'audio/webm'
+
+  let ext = getExtensionFromMime(baseMime)
+  if (fileOrBlob instanceof File && fileOrBlob.name.includes('.')) {
+    const fileExt = fileOrBlob.name.split('.').pop()?.toLowerCase()
+    if (
+      fileExt &&
+      ['mp3', 'm4a', 'wav', 'ogg', 'webm', 'aac', 'mp4'].includes(fileExt)
+    ) {
+      ext = fileExt
+    }
+  }
+
+  const filePath = `assignments/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
+
+  const { error } = await supabase.storage
+    .from('lesson_materials')
+    .upload(filePath, fileOrBlob, {
+      contentType: baseMime,
+      cacheControl: '86400',
+      upsert: false,
+    })
+
+  if (error) {
+    const msg = error.message?.toLowerCase() ?? ''
+    if (msg.includes('mime') || msg.includes('not supported')) {
+      throw new Error(
+        'نوع الملف الصوتي غير مفعّل بعد في مخزن Supabase (lesson_materials). شغّل أمر SQL الخاص بدعم الصوت أو الصق رابطاً صوتياً مباشراً.'
+      )
+    }
+    throw new Error(`فشل رفع المقطع الصوتي: ${error.message}`)
   }
 
   const { data } = supabase.storage.from('lesson_materials').getPublicUrl(filePath)
