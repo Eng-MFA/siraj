@@ -118,11 +118,11 @@ export function SharePlatformModal({
       aria-labelledby="share-siraj-title"
     >
       <div
-        className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border-2 border-[#D4AF37]/50 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        className="bg-white rounded-3xl max-w-lg w-full max-h-[90dvh] flex flex-col shadow-2xl border-2 border-[#D4AF37]/50 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Emerald & Gold Header */}
-        <div className="bg-gradient-to-l from-[#0F5132] to-[#145A32] text-white px-5 py-4 flex items-center justify-between gap-3">
+        <div className="bg-gradient-to-l from-[#0F5132] to-[#145A32] text-white px-4 sm:px-5 py-4 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-white/10 border border-[#D4AF37]/50 flex items-center justify-center shrink-0">
               <Sparkles className="w-5 h-5 text-[#FDE68A]" />
@@ -150,7 +150,7 @@ export function SharePlatformModal({
           </button>
         </div>
 
-        <div className="p-5 sm:p-6 space-y-4">
+        <div className="p-4 sm:p-6 space-y-4 overflow-y-auto">
           {/* Exact Message Preview Box */}
           <div className="rounded-2xl bg-[#FAF8F5] border border-[#D4AF37]/45 p-4 text-right space-y-1.5 shadow-2xs">
             <div className="flex items-center justify-between text-[11px] font-bold text-[#8B6914] pb-1.5 border-b border-[#D4AF37]/25">

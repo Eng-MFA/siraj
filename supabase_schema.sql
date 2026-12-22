@@ -307,6 +307,13 @@ ALTER TABLE public.lessons
   ADD COLUMN IF NOT EXISTS has_assignment BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE public.lessons
   ADD COLUMN IF NOT EXISTS attachments JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE public.lessons
+  ALTER COLUMN quran_text SET DEFAULT '';
+ALTER TABLE public.lessons
+  ADD COLUMN IF NOT EXISTS item_type TEXT NOT NULL DEFAULT 'lesson'
+    CHECK (item_type IN ('lesson', 'assignment'));
+ALTER TABLE public.lessons
+  ADD COLUMN IF NOT EXISTS required_lesson_ids UUID[] NOT NULL DEFAULT '{}'::UUID[];
 
 -- Sync order_index with level_order for any existing rows
 UPDATE public.lessons SET order_index = level_order WHERE order_index = 1 AND level_order <> 1;
@@ -315,6 +322,7 @@ CREATE INDEX IF NOT EXISTS idx_lessons_level_order ON public.lessons(level_order
 CREATE INDEX IF NOT EXISTS idx_lessons_order_index ON public.lessons(order_index ASC);
 CREATE INDEX IF NOT EXISTS idx_lessons_chapter_id ON public.lessons(chapter_id);
 CREATE INDEX IF NOT EXISTS idx_lessons_course_id ON public.lessons(course_id);
+CREATE INDEX IF NOT EXISTS idx_lessons_item_type ON public.lessons(item_type);
 
 -- ============================================================================
 -- 3B. LESSON PROGRESS TABLE (تتبع نسبة المشاهدة/الاستماع 70% وفتح الدروس)
@@ -738,7 +746,7 @@ CREATE POLICY "notifications_delete_own"
   TO authenticated
   USING (recipient_id = auth.uid());
 
--- Trigger 1: Notify chapter subscribers when a new lesson is published
+-- Trigger 1: Notify chapter subscribers when a new lesson or assignment is published
 CREATE OR REPLACE FUNCTION public.notify_chapter_subscribers_on_new_lesson()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -747,18 +755,26 @@ SET search_path = public
 AS $$
 DECLARE
   v_chapter_title TEXT;
+  v_is_assignment BOOLEAN;
 BEGIN
   IF NEW.chapter_id IS NULL THEN
     RETURN NEW;
   END IF;
 
   SELECT title INTO v_chapter_title FROM public.chapters WHERE id = NEW.chapter_id;
+  v_is_assignment := COALESCE(NEW.item_type, 'lesson') = 'assignment';
 
   INSERT INTO public.notifications (recipient_id, title, message, type, related_id)
   SELECT
     cs.user_id,
-    'درس جديد في ' || COALESCE(v_chapter_title, 'الباب'),
-    'تمت إضافة «' || NEW.title || '» إلى ' || COALESCE(v_chapter_title, 'الباب') || '. تفضل بالاطلاع والتسجيل.',
+    CASE WHEN v_is_assignment
+      THEN 'واجب جديد في ' || COALESCE(v_chapter_title, 'الباب')
+      ELSE 'درس جديد في ' || COALESCE(v_chapter_title, 'الباب')
+    END,
+    CASE WHEN v_is_assignment
+      THEN 'تمت إضافة واجب «' || NEW.title || '» إلى ' || COALESCE(v_chapter_title, 'الباب') || '. أتمّ سماع الدروس المطلوبة وسجّل تلاوتك.'
+      ELSE 'تمت إضافة «' || NEW.title || '» إلى ' || COALESCE(v_chapter_title, 'الباب') || '. تفضل بالمشاهدة والاستماع.'
+    END,
     'new_lesson',
     NEW.id::TEXT
   FROM public.chapter_subscriptions cs
@@ -767,6 +783,56 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+-- Trigger 1B: Enforce assignment prerequisite lessons (70%+) at the database level
+CREATE OR REPLACE FUNCTION public.enforce_assignment_prerequisites_on_submission()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_req_ids UUID[];
+  v_has_incomplete BOOLEAN;
+BEGIN
+  IF public.current_user_role() <> 'student' THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT required_lesson_ids INTO v_req_ids
+  FROM public.lessons
+  WHERE id = NEW.lesson_id;
+
+  IF v_req_ids IS NULL OR cardinality(v_req_ids) = 0 THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.lessons req
+    WHERE req.id = ANY(v_req_ids)
+      AND NOT EXISTS (
+        SELECT 1
+        FROM public.lesson_progress lp
+        WHERE lp.user_id = NEW.student_id
+          AND lp.lesson_id = req.id
+          AND (lp.completed = true OR lp.progress_percent >= 70)
+      )
+  ) INTO v_has_incomplete;
+
+  IF v_has_incomplete THEN
+    RAISE EXCEPTION 'لا يمكن تسليم هذا الواجب قبل إتمام سماع جميع الدروس المرتبطة به بنسبة ٧٠٪ على الأقل';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_enforce_assignment_prerequisites ON public.submissions;
+CREATE TRIGGER trg_enforce_assignment_prerequisites
+  BEFORE INSERT ON public.submissions
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_assignment_prerequisites_on_submission();
 
 DROP TRIGGER IF EXISTS trg_notify_new_lesson ON public.lessons;
 CREATE TRIGGER trg_notify_new_lesson

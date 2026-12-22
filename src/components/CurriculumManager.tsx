@@ -1,16 +1,20 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react'
+import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react'
 import {
   BookOpen,
+  CheckCircle2,
   Edit3,
   FileText,
   ImagePlus,
   Layers,
   Link2,
   Loader2,
+  Lock,
   Mic,
   Paperclip,
   Plus,
+  Search,
   Trash2,
+  Unlock,
   X,
 } from 'lucide-react'
 import {
@@ -24,14 +28,59 @@ import type {
   LessonAttachment,
   LessonAttachmentType,
 } from '../types/database'
+import {
+  encodeAssignmentMetaAttachment,
+  getRequiredLessonIds,
+  getVisibleAttachments,
+  isAssignmentItem,
+  isEducationalLesson,
+} from '../utils/formatters'
 import { useToast } from './ToastProvider'
+import { ConfirmDialog } from './ui/ConfirmDialog'
 
 interface CurriculumManagerProps {
   chapters: Chapter[]
   lessons: Lesson[]
-  initialMode?: 'chapters' | 'lessons'
+  initialMode?: 'chapters' | 'lessons' | 'assignments'
   onChaptersUpdated: () => Promise<void>
   onLessonsUpdated: () => Promise<void>
+}
+
+/**
+ * Inserts/updates a row in public.lessons with automatic fallback if the remote
+ * database has not yet run the ALTER TABLE adding item_type / required_lesson_ids.
+ * Prerequisite metadata is always mirrored inside attachments JSONB as well so
+ * everything works seamlessly before and after applying the SQL upgrade.
+ */
+async function saveLessonTableRow(
+  payload: Record<string, unknown>,
+  editingId: string | null
+) {
+  if (!supabase) {
+    return { error: new Error('عميل Supabase غير مهيأ') }
+  }
+
+  const execute = (body: Record<string, unknown>) =>
+    editingId
+      ? supabase!.from('lessons').update(body).eq('id', editingId)
+      : supabase!.from('lessons').insert(body)
+
+  const first = await execute(payload)
+  if (!first.error) return first
+
+  const errMsg = `${first.error.message ?? ''} ${first.error.details ?? ''}`
+  const isMissingColumn =
+    first.error.code === 'PGRST204' ||
+    errMsg.includes('item_type') ||
+    errMsg.includes('required_lesson_ids') ||
+    errMsg.includes('schema cache')
+
+  if (!isMissingColumn) return first
+
+  const fallbackPayload = { ...payload }
+  delete fallbackPayload.item_type
+  delete fallbackPayload.required_lesson_ids
+  return execute(fallbackPayload)
 }
 
 export function CurriculumManager({
@@ -42,7 +91,33 @@ export function CurriculumManager({
   onLessonsUpdated,
 }: CurriculumManagerProps) {
   const { showToast } = useToast()
-  const [mode, setMode] = useState<'chapters' | 'lessons'>(initialMode)
+  const [mode, setMode] = useState<'chapters' | 'lessons' | 'assignments'>(
+    initialMode
+  )
+
+  const educationalLessons = useMemo(
+    () =>
+      lessons
+        .filter(isEducationalLesson)
+        .slice()
+        .sort(
+          (a, b) =>
+            (a.order_index || a.level_order) - (b.order_index || b.level_order)
+        ),
+    [lessons]
+  )
+
+  const assignmentItems = useMemo(
+    () =>
+      lessons
+        .filter(isAssignmentItem)
+        .slice()
+        .sort(
+          (a, b) =>
+            (a.order_index || a.level_order) - (b.order_index || b.level_order)
+        ),
+    [lessons]
+  )
 
   // Chapters state
   const [editingChapterId, setEditingChapterId] = useState<string | null>(null)
@@ -53,18 +128,16 @@ export function CurriculumManager({
   const [isUploadingChapterImg, setIsUploadingChapterImg] = useState(false)
   const [isSavingChapter, setIsSavingChapter] = useState(false)
 
-  // Lessons state
+  // Pure Educational Lessons state
   const [editingLessonId, setEditingLessonId] = useState<string | null>(null)
   const [lessonChapterId, setLessonChapterId] = useState(chapters[0]?.id ?? '')
-  const [lessonOrder, setLessonOrder] = useState(lessons.length + 1)
+  const [lessonOrder, setLessonOrder] = useState(educationalLessons.length + 1)
   const [lessonTitle, setLessonTitle] = useState('')
   const [lessonDesc, setLessonDesc] = useState('')
   const [lessonVideo, setLessonVideo] = useState('')
   const [lessonAudio, setLessonAudio] = useState('')
   const [lessonThumb, setLessonThumb] = useState('')
-  const [lessonQuran, setLessonQuran] = useState('')
   const [lessonRules, setLessonRules] = useState('')
-  const [hasAssignment, setHasAssignment] = useState(false)
   const [attachments, setAttachments] = useState<LessonAttachment[]>([])
   const [attType, setAttType] = useState<LessonAttachmentType>('pdf')
   const [attTitle, setAttTitle] = useState('')
@@ -72,7 +145,41 @@ export function CurriculumManager({
   const [isUploadingAtt, setIsUploadingAtt] = useState(false)
   const [isUploadingLessonImg, setIsUploadingLessonImg] = useState(false)
   const [isSavingLesson, setIsSavingLesson] = useState(false)
+  const [lessonListSearch, setLessonListSearch] = useState('')
 
+  // Independent Assignments state
+  const [editingAssignmentId, setEditingAssignmentId] = useState<string | null>(
+    null
+  )
+  const [assignmentChapterId, setAssignmentChapterId] = useState(
+    chapters[0]?.id ?? ''
+  )
+  const [assignmentOrder, setAssignmentOrder] = useState(
+    assignmentItems.length + 1
+  )
+  const [assignmentTitle, setAssignmentTitle] = useState('')
+  const [assignmentDesc, setAssignmentDesc] = useState('')
+  const [assignmentQuran, setAssignmentQuran] = useState('')
+  const [requiredLessonIds, setRequiredLessonIds] = useState<string[]>([])
+  const [prereqChapterFilter, setPrereqChapterFilter] = useState<string>('all')
+  const [assignmentAttachments, setAssignmentAttachments] = useState<
+    LessonAttachment[]
+  >([])
+  const [assAttType, setAssAttType] = useState<LessonAttachmentType>('pdf')
+  const [assAttTitle, setAssAttTitle] = useState('')
+  const [assAttUrl, setAssAttUrl] = useState('')
+  const [isUploadingAssAtt, setIsUploadingAssAtt] = useState(false)
+  const [isSavingAssignment, setIsSavingAssignment] = useState(false)
+  const [assignmentListSearch, setAssignmentListSearch] = useState('')
+
+  const [confirmDelete, setConfirmDelete] = useState<{
+    kind: 'chapter' | 'lesson' | 'assignment'
+    id: string
+    title: string
+  } | null>(null)
+  const [isDeletingItem, setIsDeletingItem] = useState(false)
+
+  // --- Image & Attachment Upload Handlers ---
   const handleUploadChapterFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
@@ -113,6 +220,53 @@ export function CurriculumManager({
     }
   }
 
+  const handleUploadAttachmentFile = async (
+    e: ChangeEvent<HTMLInputElement>,
+    target: 'lesson' | 'assignment'
+  ) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+
+    if (target === 'lesson') setIsUploadingAtt(true)
+    else setIsUploadingAssAtt(true)
+
+    try {
+      const publicUrl = await uploadLessonAttachment(file)
+      const isPdf =
+        file.type === 'application/pdf' ||
+        file.name.toLowerCase().endsWith('.pdf')
+      const detectedType: LessonAttachmentType = isPdf ? 'pdf' : 'image'
+      const newAtt: LessonAttachment = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title:
+          (target === 'lesson' ? attTitle.trim() : assAttTitle.trim()) ||
+          file.name,
+        type: detectedType,
+        url: publicUrl,
+      }
+      if (target === 'lesson') {
+        setAttachments((prev) => [...prev, newAtt])
+        setAttTitle('')
+        setAttUrl('')
+      } else {
+        setAssignmentAttachments((prev) => [...prev, newAtt])
+        setAssAttTitle('')
+        setAssAttUrl('')
+      }
+      showToast('تم رفع الملحق بنجاح', 'success')
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'تعذر رفع الملحق',
+        'error'
+      )
+    } finally {
+      if (target === 'lesson') setIsUploadingAtt(false)
+      else setIsUploadingAssAtt(false)
+    }
+  }
+
+  // --- Chapters CRUD ---
   const resetChapterForm = () => {
     setEditingChapterId(null)
     setChapterOrder(chapters.length + 1)
@@ -173,31 +327,17 @@ export function CurriculumManager({
     }
   }
 
-  const handleDeleteChapter = async (chapterId: string) => {
-    if (!supabase) return
-    const { error } = await supabase.from('chapters').delete().eq('id', chapterId)
-    if (error) {
-      showToast(`تعذر حذف الباب: ${error.message}`, 'error')
-      return
-    }
-    showToast('تم حذف الباب', 'info')
-    if (editingChapterId === chapterId) resetChapterForm()
-    await onChaptersUpdated()
-    await onLessonsUpdated()
-  }
-
+  // --- Pure Educational Lessons CRUD ---
   const resetLessonForm = () => {
     setEditingLessonId(null)
     setLessonChapterId(chapters[0]?.id ?? '')
-    setLessonOrder(lessons.length + 1)
+    setLessonOrder(educationalLessons.length + 1)
     setLessonTitle('')
     setLessonDesc('')
     setLessonVideo('')
     setLessonAudio('')
     setLessonThumb('')
-    setLessonQuran('')
     setLessonRules('')
-    setHasAssignment(false)
     setAttachments([])
     setAttTitle('')
     setAttUrl('')
@@ -213,42 +353,8 @@ export function CurriculumManager({
     setLessonVideo(lesson.video_url ?? '')
     setLessonAudio(lesson.audio_url ?? '')
     setLessonThumb(lesson.thumbnail_url ?? '')
-    setLessonQuran(lesson.quran_text)
     setLessonRules(lesson.tajweed_rules_summary)
-    setHasAssignment(Boolean(lesson.has_assignment))
-    setAttachments(lesson.attachments ?? [])
-  }
-
-  const handleUploadAttachmentFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
-
-    setIsUploadingAtt(true)
-    try {
-      const publicUrl = await uploadLessonAttachment(file)
-      const isPdf =
-        file.type === 'application/pdf' ||
-        file.name.toLowerCase().endsWith('.pdf')
-      const detectedType: LessonAttachmentType = isPdf ? 'pdf' : 'image'
-      const newAtt: LessonAttachment = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        title: attTitle.trim() || file.name,
-        type: detectedType,
-        url: publicUrl,
-      }
-      setAttachments((prev) => [...prev, newAtt])
-      setAttTitle('')
-      setAttUrl('')
-      showToast('تم رفع الملحق وإضافته للدرس', 'success')
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'تعذر رفع الملحق',
-        'error'
-      )
-    } finally {
-      setIsUploadingAtt(false)
-    }
+    setAttachments(getVisibleAttachments(lesson))
   }
 
   const handleAddUrlAttachment = () => {
@@ -267,10 +373,6 @@ export function CurriculumManager({
     setAttUrl('')
   }
 
-  const handleRemoveAttachment = (attId: string) => {
-    setAttachments((prev) => prev.filter((a) => a.id !== attId))
-  }
-
   const handleSaveLesson = async (e: FormEvent) => {
     e.preventDefault()
     if (!supabase) return
@@ -278,15 +380,12 @@ export function CurriculumManager({
       showToast('يرجى إدخال عنوان الدرس', 'warning')
       return
     }
-    if (hasAssignment && !lessonQuran.trim()) {
-      showToast('يرجى إدخال الآيات القرآنية المطلوبة للواجب', 'warning')
-      return
-    }
 
     setIsSavingLesson(true)
     try {
       const orderNum = Number(lessonOrder) || 1
-      const payload = {
+      const visibleAtts = getVisibleAttachments({ attachments })
+      const payload: Record<string, unknown> = {
         chapter_id: lessonChapterId || null,
         level_order: orderNum,
         order_index: orderNum,
@@ -295,35 +394,32 @@ export function CurriculumManager({
         video_url: lessonVideo.trim() || null,
         audio_url: lessonAudio.trim() || null,
         thumbnail_url: lessonThumb.trim() || null,
-        has_assignment: hasAssignment,
-        requires_recitation: hasAssignment,
-        attachments,
-        quran_text: hasAssignment ? lessonQuran.trim() : '',
+        item_type: 'lesson',
+        required_lesson_ids: [],
+        has_assignment: false,
+        requires_recitation: false,
+        attachments: visibleAtts,
+        quran_text: '',
         tajweed_rules_summary: lessonRules.trim(),
       }
 
-      if (editingLessonId) {
-        const { error } = await supabase
-          .from('lessons')
-          .update(payload)
-          .eq('id', editingLessonId)
-        if (error) {
-          showToast(`تعذر تعديل الدرس: ${error.message}`, 'error')
-          return
-        }
-        showToast('تم تحديث الدرس بنجاح', 'success')
-      } else {
-        const { error } = await supabase.from('lessons').insert(payload)
-        if (error) {
-          showToast(`تعذر إضافة الدرس: ${error.message}`, 'error')
-          return
-        }
+      const { error } = await saveLessonTableRow(payload, editingLessonId)
+      if (error) {
         showToast(
-          'تمت إضافة الدرس الجديد وإرسال إشعار لجميع المشتركين في الباب',
-          'success'
+          editingLessonId
+            ? `تعذر تعديل الدرس: ${error.message}`
+            : `تعذر إضافة الدرس: ${error.message}`,
+          'error'
         )
+        return
       }
 
+      showToast(
+        editingLessonId
+          ? 'تم تحديث الدرس بنجاح'
+          : 'تم نشر الدرس في خانة «الدروس» وإشعار المشتركين',
+        'success'
+      )
       resetLessonForm()
       await onLessonsUpdated()
     } finally {
@@ -331,29 +427,204 @@ export function CurriculumManager({
     }
   }
 
-  const handleDeleteLesson = async (lessonId: string) => {
-    if (!supabase) return
-    const { error } = await supabase.from('lessons').delete().eq('id', lessonId)
-    if (error) {
-      showToast(`تعذر حذف الدرس: ${error.message}`, 'error')
+  // --- Independent Assignments CRUD ---
+  const resetAssignmentForm = () => {
+    setEditingAssignmentId(null)
+    setAssignmentChapterId(chapters[0]?.id ?? '')
+    setAssignmentOrder(assignmentItems.length + 1)
+    setAssignmentTitle('')
+    setAssignmentDesc('')
+    setAssignmentQuran('')
+    setRequiredLessonIds([])
+    setPrereqChapterFilter('all')
+    setAssignmentAttachments([])
+    setAssAttTitle('')
+    setAssAttUrl('')
+  }
+
+  const startEditAssignment = (item: Lesson) => {
+    setMode('assignments')
+    setEditingAssignmentId(item.id)
+    setAssignmentChapterId(item.chapter_id ?? '')
+    setAssignmentOrder(item.order_index || item.level_order)
+    setAssignmentTitle(item.title)
+    setAssignmentDesc(item.description)
+    setAssignmentQuran(item.quran_text)
+    setRequiredLessonIds(getRequiredLessonIds(item))
+    setAssignmentAttachments(getVisibleAttachments(item))
+  }
+
+  const handleAddAssUrlAttachment = () => {
+    if (!assAttTitle.trim() || !assAttUrl.trim()) {
+      showToast('يرجى إدخال عنوان الملحق والرابط', 'warning')
       return
     }
-    showToast('تم حذف الدرس', 'info')
-    if (editingLessonId === lessonId) resetLessonForm()
-    await onLessonsUpdated()
+    const newAtt: LessonAttachment = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: assAttTitle.trim(),
+      type: assAttType,
+      url: assAttUrl.trim(),
+    }
+    setAssignmentAttachments((prev) => [...prev, newAtt])
+    setAssAttTitle('')
+    setAssAttUrl('')
   }
+
+  const togglePrereqLesson = (lessonId: string) => {
+    setRequiredLessonIds((prev) =>
+      prev.includes(lessonId)
+        ? prev.filter((id) => id !== lessonId)
+        : [...prev, lessonId]
+    )
+  }
+
+  const filteredPrereqChoices = useMemo(() => {
+    if (prereqChapterFilter === 'all') return educationalLessons
+    return educationalLessons.filter((l) => l.chapter_id === prereqChapterFilter)
+  }, [educationalLessons, prereqChapterFilter])
+
+  const handleSaveAssignment = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!supabase) return
+    if (!assignmentTitle.trim()) {
+      showToast('يرجى إدخال عنوان الواجب', 'warning')
+      return
+    }
+    if (!assignmentQuran.trim() && !assignmentDesc.trim()) {
+      showToast(
+        'يرجى إدخال تعليمات الواجب أو الآيات القرآنية المطلوبة للتلاوة',
+        'warning'
+      )
+      return
+    }
+
+    setIsSavingAssignment(true)
+    try {
+      const orderNum = Number(assignmentOrder) || 1
+      const cleanReqIds = Array.from(new Set(requiredLessonIds.filter(Boolean)))
+      const storedAttachments: LessonAttachment[] = [
+        ...getVisibleAttachments({ attachments: assignmentAttachments }),
+        encodeAssignmentMetaAttachment(cleanReqIds),
+      ]
+
+      const payload: Record<string, unknown> = {
+        chapter_id: assignmentChapterId || null,
+        level_order: orderNum,
+        order_index: orderNum,
+        title: assignmentTitle.trim(),
+        description: assignmentDesc.trim(),
+        video_url: null,
+        audio_url: null,
+        thumbnail_url: null,
+        item_type: 'assignment',
+        required_lesson_ids: cleanReqIds,
+        has_assignment: true,
+        requires_recitation: true,
+        attachments: storedAttachments,
+        quran_text: assignmentQuran.trim(),
+        tajweed_rules_summary: '',
+      }
+
+      const { error } = await saveLessonTableRow(payload, editingAssignmentId)
+      if (error) {
+        showToast(
+          editingAssignmentId
+            ? `تعذر تعديل الواجب: ${error.message}`
+            : `تعذر إضافة الواجب: ${error.message}`,
+          'error'
+        )
+        return
+      }
+
+      showToast(
+        editingAssignmentId
+          ? 'تم تحديث الواجب وشروط فتحه بنجاح'
+          : 'تم نشر الواجب في خانة «الواجبات» بنجاح',
+        'success'
+      )
+      resetAssignmentForm()
+      await onLessonsUpdated()
+    } finally {
+      setIsSavingAssignment(false)
+    }
+  }
+
+  // --- Shared Delete Confirmation ---
+  const handleConfirmDelete = async () => {
+    if (!supabase || !confirmDelete) return
+    setIsDeletingItem(true)
+    try {
+      if (confirmDelete.kind === 'chapter') {
+        const { error } = await supabase
+          .from('chapters')
+          .delete()
+          .eq('id', confirmDelete.id)
+        if (error) {
+          showToast(`تعذر حذف الباب: ${error.message}`, 'error')
+          return
+        }
+        showToast('تم حذف الباب بنجاح', 'info')
+        if (editingChapterId === confirmDelete.id) resetChapterForm()
+        await onChaptersUpdated()
+        await onLessonsUpdated()
+      } else {
+        const { error } = await supabase
+          .from('lessons')
+          .delete()
+          .eq('id', confirmDelete.id)
+        if (error) {
+          showToast(`تعذر الحذف: ${error.message}`, 'error')
+          return
+        }
+        showToast(
+          confirmDelete.kind === 'assignment'
+            ? 'تم حذف الواجب بنجاح'
+            : 'تم حذف الدرس بنجاح',
+          'info'
+        )
+        if (editingLessonId === confirmDelete.id) resetLessonForm()
+        if (editingAssignmentId === confirmDelete.id) resetAssignmentForm()
+        await onLessonsUpdated()
+      }
+      setConfirmDelete(null)
+    } finally {
+      setIsDeletingItem(false)
+    }
+  }
+
+  const visibleManagedLessons = educationalLessons.filter((l) => {
+    const q = lessonListSearch.trim().toLowerCase()
+    if (!q) return true
+    const chTitle = chapters.find((c) => c.id === l.chapter_id)?.title ?? ''
+    return (
+      l.title.toLowerCase().includes(q) ||
+      (l.description ?? '').toLowerCase().includes(q) ||
+      chTitle.toLowerCase().includes(q)
+    )
+  })
+
+  const visibleManagedAssignments = assignmentItems.filter((a) => {
+    const q = assignmentListSearch.trim().toLowerCase()
+    if (!q) return true
+    const chTitle = chapters.find((c) => c.id === a.chapter_id)?.title ?? ''
+    return (
+      a.title.toLowerCase().includes(q) ||
+      (a.description ?? '').toLowerCase().includes(q) ||
+      chTitle.toLowerCase().includes(q)
+    )
+  })
 
   return (
     <div className="space-y-5">
-      {/* Mode Switcher */}
-      <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-xs w-fit">
+      {/* Mode Switcher: Chapters / Pure Lessons / Independent Assignments */}
+      <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-[#E5E2D9] shadow-2xs w-fit">
         <button
           type="button"
           onClick={() => setMode('chapters')}
-          className={`inline-flex items-center gap-2 px-4 py-2 min-h-[42px] rounded-xl text-xs sm:text-sm font-bold transition-colors ${
+          className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
             mode === 'chapters'
-              ? 'bg-[#0F5132] text-white'
-              : 'text-slate-600 hover:bg-slate-100'
+              ? 'bg-[#145B36] text-white'
+              : 'text-[#526058] hover:bg-slate-100'
           }`}
         >
           <Layers className="w-4 h-4" />
@@ -363,30 +634,43 @@ export function CurriculumManager({
         <button
           type="button"
           onClick={() => setMode('lessons')}
-          className={`inline-flex items-center gap-2 px-4 py-2 min-h-[42px] rounded-xl text-xs sm:text-sm font-bold transition-colors ${
+          className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
             mode === 'lessons'
-              ? 'bg-[#0F5132] text-white'
-              : 'text-slate-600 hover:bg-slate-100'
+              ? 'bg-[#145B36] text-white'
+              : 'text-[#526058] hover:bg-slate-100'
           }`}
         >
           <BookOpen className="w-4 h-4" />
-          إدارة الدروس ({lessons.length})
+          إدارة الدروس ({educationalLessons.length})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMode('assignments')}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+            mode === 'assignments'
+              ? 'bg-[#145B36] text-white'
+              : 'text-[#526058] hover:bg-slate-100'
+          }`}
+        >
+          <Mic className="w-4 h-4 text-[#C6A334]" />
+          إدارة الواجبات ({assignmentItems.length})
         </button>
       </div>
 
-      {/* Chapters Manager */}
+      {/* 1. CHAPTERS MANAGER */}
       {mode === 'chapters' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-6 bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h2 className="text-lg font-bold text-[#1E293B]">
+          <div className="lg:col-span-6 bg-white rounded-3xl border border-[#E5E2D9] shadow-2xs p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-[#EFECE4] pb-3">
+              <h2 className="text-lg font-extrabold text-[#202B24]">
                 {editingChapterId ? 'تعديل الباب' : 'إضافة باب دراسي جديد'}
               </h2>
               {editingChapterId && (
                 <button
                   type="button"
                   onClick={resetChapterForm}
-                  className="text-xs font-bold text-slate-500 hover:text-slate-800"
+                  className="text-xs font-bold text-[#526058] hover:text-[#202B24] cursor-pointer"
                 >
                   إلغاء التعديل
                 </button>
@@ -399,7 +683,7 @@ export function CurriculumManager({
             >
               <div className="grid grid-cols-4 gap-3">
                 <div className="col-span-1 space-y-1">
-                  <label className="block text-xs font-bold text-slate-700">
+                  <label className="block text-xs font-bold text-[#202B24]">
                     الترتيب
                   </label>
                   <input
@@ -410,11 +694,11 @@ export function CurriculumManager({
                     onChange={(e) =>
                       setChapterOrder(Number(e.target.value) || 1)
                     }
-                    className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm text-center"
+                    className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] text-sm text-center"
                   />
                 </div>
                 <div className="col-span-3 space-y-1">
-                  <label className="block text-xs font-bold text-slate-700">
+                  <label className="block text-xs font-bold text-[#202B24]">
                     اسم الباب (مثال: التجويد)
                   </label>
                   <input
@@ -423,13 +707,13 @@ export function CurriculumManager({
                     value={chapterTitle}
                     onChange={(e) => setChapterTitle(e.target.value)}
                     placeholder="مثال: التجويد"
-                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm"
+                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] text-sm"
                   />
                 </div>
               </div>
 
               <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-700">
+                <label className="block text-xs font-bold text-[#202B24]">
                   وصف الباب
                 </label>
                 <textarea
@@ -437,18 +721,16 @@ export function CurriculumManager({
                   value={chapterDesc}
                   onChange={(e) => setChapterDesc(e.target.value)}
                   placeholder="نبذة مختصرة عن موضوعات الباب..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#CFCBC0] text-sm"
                 />
               </div>
 
-              {/* Upload Chapter Image from Device */}
               <div className="space-y-2">
-                <label className="block text-xs font-bold text-slate-700">
+                <label className="block text-xs font-bold text-[#202B24]">
                   صورة غلاف الباب (رفع من الجهاز أو رابط)
                 </label>
-
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <label className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-amber-50 border border-[#C59B27]/60 text-[#8B6914] font-bold text-xs cursor-pointer hover:bg-amber-100 transition-colors">
+                  <label className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-amber-50 border border-[#C6A334]/60 text-[#8B6914] font-bold text-xs cursor-pointer hover:bg-amber-100">
                     {isUploadingChapterImg ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
@@ -467,23 +749,22 @@ export function CurriculumManager({
                       className="hidden"
                     />
                   </label>
-
                   <input
                     type="url"
                     dir="ltr"
                     value={chapterThumb}
                     onChange={(e) => setChapterThumb(e.target.value)}
                     placeholder="أو الصق رابط صورة (اختياري)"
-                    className="flex-1 min-w-[180px] px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-xs text-right"
+                    className="flex-1 min-w-[180px] px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] text-xs text-right"
                   />
                 </div>
 
                 {chapterThumb && (
-                  <div className="relative w-full h-36 rounded-2xl overflow-hidden border border-slate-200 bg-slate-50">
+                  <div className="relative w-full rounded-2xl overflow-hidden border border-[#E5E2D9] bg-[#F8F7F3]">
                     <img
                       src={chapterThumb}
                       alt="معاينة غلاف الباب"
-                      className="w-full h-full object-cover"
+                      className="w-full h-auto max-h-60 object-contain mx-auto block"
                     />
                     <button
                       type="button"
@@ -500,7 +781,7 @@ export function CurriculumManager({
               <button
                 type="submit"
                 disabled={isSavingChapter || isUploadingChapterImg}
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] rounded-xl bg-[#0F5132] text-white font-bold text-sm hover:bg-[#145A32] disabled:opacity-60 transition-colors"
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] rounded-xl bg-[#145B36] text-white font-bold text-sm hover:bg-[#1D7548] disabled:opacity-60 cursor-pointer"
               >
                 {isSavingChapter ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -512,34 +793,34 @@ export function CurriculumManager({
             </form>
           </div>
 
-          <div className="lg:col-span-6 bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-4">
-            <h3 className="text-base font-bold text-[#1E293B]">
+          <div className="lg:col-span-6 bg-white rounded-3xl border border-[#E5E2D9] shadow-2xs p-5 sm:p-6 space-y-4">
+            <h3 className="text-base font-extrabold text-[#202B24]">
               الأبواب الحالية ({chapters.length})
             </h3>
             <div className="space-y-3">
               {chapters.map((ch) => (
                 <div
                   key={ch.id}
-                  className="p-4 rounded-2xl border border-slate-200 bg-[#FAF8F5] flex items-start justify-between gap-3"
+                  className="p-4 rounded-2xl border border-[#E5E2D9] bg-[#F8F7F3] flex items-start justify-between gap-3"
                 >
                   <div className="flex items-start gap-3 min-w-0">
                     {ch.thumbnail_url && (
                       <img
                         src={ch.thumbnail_url}
                         alt={ch.title}
-                        className="w-14 h-14 rounded-xl object-cover border border-slate-200 shrink-0"
+                        className="w-16 h-16 rounded-xl object-contain bg-white p-0.5 border border-[#E5E2D9] shrink-0"
                       />
                     )}
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded-lg bg-[#0F5132] text-white text-xs font-bold">
+                        <span className="px-2 py-0.5 rounded-lg bg-[#145B36] text-white text-xs font-bold">
                           {ch.sort_order}
                         </span>
-                        <h4 className="font-bold text-sm text-[#1E293B] truncate">
+                        <h4 className="font-bold text-sm text-[#202B24] truncate">
                           باب {ch.title}
                         </h4>
                       </div>
-                      <p className="text-xs text-slate-600 line-clamp-2">
+                      <p className="text-xs text-[#526058] line-clamp-2">
                         {ch.description}
                       </p>
                     </div>
@@ -549,16 +830,22 @@ export function CurriculumManager({
                     <button
                       type="button"
                       onClick={() => startEditChapter(ch)}
-                      className="p-2 min-h-[38px] min-w-[38px] rounded-xl bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 flex items-center justify-center"
-                      aria-label="تعديل الباب"
+                      className="p-2 min-h-[42px] min-w-[42px] rounded-xl bg-white border border-[#CFCBC0] text-[#202B24] hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                      aria-label={`تعديل باب ${ch.title}`}
                     >
                       <Edit3 className="w-4 h-4" />
                     </button>
                     <button
                       type="button"
-                      onClick={() => void handleDeleteChapter(ch.id)}
-                      className="p-2 min-h-[38px] min-w-[38px] rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 flex items-center justify-center"
-                      aria-label="حذف الباب"
+                      onClick={() =>
+                        setConfirmDelete({
+                          kind: 'chapter',
+                          id: ch.id,
+                          title: `باب ${ch.title}`,
+                        })
+                      }
+                      className="p-2 min-h-[42px] min-w-[42px] rounded-xl bg-rose-50 border border-rose-200 text-[#C62828] hover:bg-rose-100 flex items-center justify-center cursor-pointer"
+                      aria-label={`حذف باب ${ch.title}`}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -570,19 +857,24 @@ export function CurriculumManager({
         </div>
       )}
 
-      {/* Lessons Manager */}
+      {/* 2. PURE EDUCATIONAL LESSONS MANAGER (NO assignment toggle inside!) */}
       {mode === 'lessons' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-6 bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h2 className="text-lg font-bold text-[#1E293B]">
-                {editingLessonId ? 'تعديل الدرس' : 'إضافة درس تجويد جديد'}
-              </h2>
+          <div className="lg:col-span-6 bg-white rounded-3xl border border-[#E5E2D9] shadow-2xs p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-[#EFECE4] pb-3">
+              <div>
+                <h2 className="text-lg font-extrabold text-[#202B24]">
+                  {editingLessonId ? 'تعديل الدرس التعليمي' : 'إضافة درس جديد'}
+                </h2>
+                <p className="text-xs text-[#526058] mt-0.5">
+                  يظهر هذا الدرس في خانة «الدروس» فقط. لإضافة واجب استخدم تبويب «إدارة الواجبات».
+                </p>
+              </div>
               {editingLessonId && (
                 <button
                   type="button"
                   onClick={resetLessonForm}
-                  className="text-xs font-bold text-slate-500 hover:text-slate-800"
+                  className="text-xs font-bold text-[#526058] hover:text-[#202B24] shrink-0 cursor-pointer"
                 >
                   إلغاء التعديل
                 </button>
@@ -594,13 +886,13 @@ export function CurriculumManager({
               className="space-y-3.5"
             >
               <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-700">
+                <label className="block text-xs font-bold text-[#202B24]">
                   الباب التابع له الدرس
                 </label>
                 <select
                   value={lessonChapterId}
                   onChange={(e) => setLessonChapterId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 bg-white text-sm"
+                  className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] bg-white text-sm"
                 >
                   <option value="">-- عام (بدون باب) --</option>
                   {chapters.map((ch) => (
@@ -613,7 +905,7 @@ export function CurriculumManager({
 
               <div className="grid grid-cols-4 gap-3">
                 <div className="col-span-1 space-y-1">
-                  <label className="block text-xs font-bold text-slate-700">
+                  <label className="block text-xs font-bold text-[#202B24]">
                     الترتيب
                   </label>
                   <input
@@ -624,11 +916,11 @@ export function CurriculumManager({
                     onChange={(e) =>
                       setLessonOrder(Number(e.target.value) || 1)
                     }
-                    className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm text-center"
+                    className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] text-sm text-center"
                   />
                 </div>
                 <div className="col-span-3 space-y-1">
-                  <label className="block text-xs font-bold text-slate-700">
+                  <label className="block text-xs font-bold text-[#202B24]">
                     عنوان الدرس
                   </label>
                   <input
@@ -636,14 +928,14 @@ export function CurriculumManager({
                     required
                     value={lessonTitle}
                     onChange={(e) => setLessonTitle(e.target.value)}
-                    placeholder="مثال: أحكام المد الفرعي"
-                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm"
+                    placeholder="مثال: أحكام النون الساكنة والتنوين"
+                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] text-sm"
                   />
                 </div>
               </div>
 
               <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-700">
+                <label className="block text-xs font-bold text-[#202B24]">
                   وصف مختصر
                 </label>
                 <input
@@ -651,14 +943,14 @@ export function CurriculumManager({
                   value={lessonDesc}
                   onChange={(e) => setLessonDesc(e.target.value)}
                   placeholder="وصف مبسط لأهداف الدرس"
-                  className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm"
+                  className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] text-sm"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="block text-xs font-bold text-slate-700">
-                    رابط الفيديو المباشر (Cloudflare R2 أو YouTube)
+                  <label className="block text-xs font-bold text-[#202B24]">
+                    رابط الفيديو (Cloudflare R2 أو YouTube)
                   </label>
                   <input
                     type="url"
@@ -666,13 +958,13 @@ export function CurriculumManager({
                     value={lessonVideo}
                     onChange={(e) => setLessonVideo(e.target.value)}
                     placeholder="https://pub-xxx.r2.dev/lesson.mp4"
-                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm text-right"
+                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] text-sm text-right"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="block text-xs font-bold text-slate-700">
-                    رابط الصوت لتوفير الباقة (Cloudflare R2)
+                  <label className="block text-xs font-bold text-[#202B24]">
+                    رابط الصوت لتوفير الباقة (R2 / MP3)
                   </label>
                   <input
                     type="url"
@@ -680,18 +972,17 @@ export function CurriculumManager({
                     value={lessonAudio}
                     onChange={(e) => setLessonAudio(e.target.value)}
                     placeholder="https://pub-xxx.r2.dev/lesson.mp3"
-                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm text-right"
+                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] text-sm text-right"
                   />
                 </div>
               </div>
 
-              {/* Upload Lesson Thumbnail from Device */}
               <div className="space-y-2">
-                <label className="block text-xs font-bold text-slate-700">
-                  الصورة المصغرة للدرس (رفع من الجهاز أو رابط — اختياري)
+                <label className="block text-xs font-bold text-[#202B24]">
+                  الصورة المصغرة للدرس (اختياري)
                 </label>
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <label className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-amber-50 border border-[#C59B27]/60 text-[#8B6914] font-bold text-xs cursor-pointer hover:bg-amber-100 transition-colors">
+                  <label className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-amber-50 border border-[#C6A334]/60 text-[#8B6914] font-bold text-xs cursor-pointer hover:bg-amber-100">
                     {isUploadingLessonImg ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
@@ -717,16 +1008,16 @@ export function CurriculumManager({
                     value={lessonThumb}
                     onChange={(e) => setLessonThumb(e.target.value)}
                     placeholder="يُستخدم غلاف اليوتيوب تلقائياً إن تُرك فارغاً"
-                    className="flex-1 min-w-[180px] px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-xs text-right"
+                    className="flex-1 min-w-[180px] px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] text-xs text-right"
                   />
                 </div>
 
                 {lessonThumb && (
-                  <div className="relative w-full h-32 rounded-2xl overflow-hidden border border-slate-200 bg-slate-50">
+                  <div className="relative w-full rounded-2xl overflow-hidden border border-[#E5E2D9] bg-[#F8F7F3]">
                     <img
                       src={lessonThumb}
                       alt="معاينة صورة الدرس"
-                      className="w-full h-full object-cover"
+                      className="w-full h-auto max-h-60 object-contain mx-auto block"
                     />
                     <button
                       type="button"
@@ -741,7 +1032,7 @@ export function CurriculumManager({
               </div>
 
               <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-700">
+                <label className="block text-xs font-bold text-[#202B24]">
                   ملخص أحكام التجويد
                 </label>
                 <textarea
@@ -749,51 +1040,14 @@ export function CurriculumManager({
                   value={lessonRules}
                   onChange={(e) => setLessonRules(e.target.value)}
                   placeholder="نقاط واضحة تشرح أحكام الدرس..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#CFCBC0] text-sm"
                 />
               </div>
 
-              {/* Has Assignment Toggle */}
-              <label className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#FAF8F5] border border-[#C59B27]/40 cursor-pointer">
-                <div className="flex items-center gap-2.5">
-                  <Mic className="w-4 h-4 text-[#0F5132]" />
-                  <div>
-                    <p className="text-xs sm:text-sm font-bold text-[#1E293B]">
-                      تفعيل واجب / تسجيل تلاوة لهذا الدرس
-                    </p>
-                    <p className="text-[11px] text-slate-500">
-                      عند الإلغاء يختفي مستطيل الآيات المطلوبة ومسجل الصوت تماماً من صفحة الطالب
-                    </p>
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={hasAssignment}
-                  onChange={(e) => setHasAssignment(e.target.checked)}
-                  className="w-5 h-5 accent-[#0F5132] rounded cursor-pointer shrink-0"
-                />
-              </label>
-
-              {hasAssignment && (
-                <div className="space-y-1">
-                  <label className="block text-xs font-bold text-slate-700">
-                    الآيات القرآنية المطلوبة للواجب
-                  </label>
-                  <textarea
-                    rows={4}
-                    required
-                    value={lessonQuran}
-                    onChange={(e) => setLessonQuran(e.target.value)}
-                    placeholder="اكتب الآيات بالتشكيل..."
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-base font-quran leading-loose"
-                  />
-                </div>
-              )}
-
-              {/* Lesson Attachments (PDF / Image / Link) */}
-              <div className="rounded-2xl bg-[#FAF8F5] border border-slate-200 p-4 space-y-3">
-                <div className="flex items-center gap-2 text-xs font-bold text-[#0F5132]">
-                  <Paperclip className="w-4 h-4 text-[#C59B27]" />
+              {/* Lesson Attachments */}
+              <div className="rounded-2xl bg-[#F8F7F3] border border-[#E5E2D9] p-4 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#145B36]">
+                  <Paperclip className="w-4 h-4 text-[#C6A334]" />
                   <span>ملحقات الدرس (PDF / صور / روابط إضافية)</span>
                 </div>
 
@@ -803,25 +1057,24 @@ export function CurriculumManager({
                     onChange={(e) =>
                       setAttType(e.target.value as LessonAttachmentType)
                     }
-                    className="px-3 py-2 min-h-[40px] rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                    className="px-3 py-2 min-h-[40px] rounded-xl border border-[#CFCBC0] bg-white text-xs font-bold"
                   >
                     <option value="pdf">ملف PDF</option>
                     <option value="image">صورة</option>
                     <option value="link">رابط إضافي</option>
                   </select>
-
                   <input
                     type="text"
                     value={attTitle}
                     onChange={(e) => setAttTitle(e.target.value)}
                     placeholder="اسم الملحق (مثال: ملخص PDF)"
-                    className="sm:col-span-2 px-3 py-2 min-h-[40px] rounded-xl border border-slate-300 bg-white text-xs"
+                    className="sm:col-span-2 px-3 py-2 min-h-[40px] rounded-xl border border-[#CFCBC0] bg-white text-xs"
                   />
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
                   {attType !== 'link' && (
-                    <label className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-amber-50 border border-[#C59B27]/60 text-[#8B6914] text-xs font-bold cursor-pointer hover:bg-amber-100">
+                    <label className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-amber-50 border border-[#C6A334]/60 text-[#8B6914] text-xs font-bold cursor-pointer hover:bg-amber-100">
                       {isUploadingAtt ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       ) : (
@@ -831,14 +1084,16 @@ export function CurriculumManager({
                         {isUploadingAtt
                           ? 'جاري الرفع...'
                           : attType === 'pdf'
-                            ? 'رفع ملف PDF من الجهاز'
+                            ? 'رفع PDF من الجهاز'
                             : 'رفع صورة من الجهاز'}
                       </span>
                       <input
                         type="file"
                         accept={attType === 'pdf' ? 'application/pdf' : 'image/*'}
                         disabled={isUploadingAtt}
-                        onChange={(e) => void handleUploadAttachmentFile(e)}
+                        onChange={(e) =>
+                          void handleUploadAttachmentFile(e, 'lesson')
+                        }
                         className="hidden"
                       />
                     </label>
@@ -850,13 +1105,13 @@ export function CurriculumManager({
                     value={attUrl}
                     onChange={(e) => setAttUrl(e.target.value)}
                     placeholder="أو الصق الرابط هنا https://..."
-                    className="flex-1 min-w-[160px] px-3 py-2 min-h-[40px] rounded-xl border border-slate-300 bg-white text-xs text-right"
+                    className="flex-1 min-w-[160px] px-3 py-2 min-h-[40px] rounded-xl border border-[#CFCBC0] bg-white text-xs text-right"
                   />
 
                   <button
                     type="button"
                     onClick={handleAddUrlAttachment}
-                    className="inline-flex items-center gap-1 px-3 py-2 min-h-[40px] rounded-xl bg-[#0F5132] text-white text-xs font-bold hover:bg-[#145A32]"
+                    className="inline-flex items-center gap-1 px-3 py-2 min-h-[40px] rounded-xl bg-[#145B36] text-white text-xs font-bold hover:bg-[#1D7548] cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     إضافة
@@ -868,13 +1123,13 @@ export function CurriculumManager({
                     {attachments.map((att) => (
                       <div
                         key={att.id}
-                        className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                        className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-[#E5E2D9] text-xs"
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           {att.type === 'pdf' ? (
-                            <FileText className="w-4 h-4 text-rose-600 shrink-0" />
+                            <FileText className="w-4 h-4 text-[#C62828] shrink-0" />
                           ) : att.type === 'image' ? (
-                            <ImagePlus className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <ImagePlus className="w-4 h-4 text-[#16804A] shrink-0" />
                           ) : (
                             <Link2 className="w-4 h-4 text-sky-600 shrink-0" />
                           )}
@@ -882,8 +1137,12 @@ export function CurriculumManager({
                         </div>
                         <button
                           type="button"
-                          onClick={() => handleRemoveAttachment(att.id)}
-                          className="text-rose-500 hover:text-rose-700 p-1"
+                          onClick={() =>
+                            setAttachments((prev) =>
+                              prev.filter((a) => a.id !== att.id)
+                            )
+                          }
+                          className="text-[#C62828] hover:bg-rose-50 p-1 rounded-lg cursor-pointer"
                           aria-label="حذف الملحق"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -897,7 +1156,7 @@ export function CurriculumManager({
               <button
                 type="submit"
                 disabled={isSavingLesson || isUploadingLessonImg}
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] rounded-xl bg-[#0F5132] text-white font-bold text-sm hover:bg-[#145A32] disabled:opacity-60 transition-colors"
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] rounded-xl bg-[#145B36] text-white font-bold text-sm hover:bg-[#1D7548] disabled:opacity-60 cursor-pointer"
               >
                 {isSavingLesson ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -905,79 +1164,594 @@ export function CurriculumManager({
                   <Plus className="w-4 h-4" />
                 )}
                 {editingLessonId
-                  ? 'حفظ التعديلات'
-                  : 'إضافة الدرس وإشعار المشتركين'}
+                  ? 'حفظ تعديلات الدرس'
+                  : 'نشر الدرس في خانة «الدروس»'}
               </button>
             </form>
           </div>
 
-          <div className="lg:col-span-6 bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-4">
-            <h3 className="text-base font-bold text-[#1E293B]">
-              الدروس الحالية ({lessons.length})
-            </h3>
-            <div className="space-y-3">
-              {lessons.map((lesson) => {
-                const chapterTitleName = chapters.find(
-                  (c) => c.id === lesson.chapter_id
-                )?.title
-                return (
-                  <div
-                    key={lesson.id}
-                    className="p-4 rounded-2xl border border-slate-200 bg-[#FAF8F5] flex items-start justify-between gap-3"
-                  >
-                    <div className="flex items-start gap-3 min-w-0">
-                      {lesson.thumbnail_url && (
-                        <img
-                          src={lesson.thumbnail_url}
-                          alt={lesson.title}
-                          className="w-14 h-14 rounded-xl object-cover border border-slate-200 shrink-0"
-                        />
-                      )}
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="px-2 py-0.5 rounded-lg bg-[#0F5132] text-white text-xs font-bold">
-                            {lesson.level_order}
-                          </span>
-                          {chapterTitleName && (
-                            <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 text-[11px] font-bold">
-                              باب {chapterTitleName}
+          <div className="lg:col-span-6 bg-white rounded-3xl border border-[#E5E2D9] shadow-2xs p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <h3 className="text-base font-extrabold text-[#202B24]">
+                الدروس الحالية ({visibleManagedLessons.length})
+              </h3>
+              {educationalLessons.length > 4 && (
+                <div className="relative w-full sm:w-56">
+                  <Search className="w-4 h-4 text-[#526058] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={lessonListSearch}
+                    onChange={(e) => setLessonListSearch(e.target.value)}
+                    placeholder="ابحث في الدروس..."
+                    aria-label="ابحث في قائمة الدروس"
+                    className="w-full pr-9 pl-3 py-2 min-h-[40px] rounded-xl border border-[#CFCBC0] text-xs outline-none focus:border-[#145B36]"
+                  />
+                </div>
+              )}
+            </div>
+
+            {visibleManagedLessons.length === 0 ? (
+              <p className="text-center py-8 text-sm text-[#526058] bg-[#F8F7F3] rounded-2xl">
+                لا توجد دروس تعليمية مضافة بعد.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {visibleManagedLessons.map((lesson) => {
+                  const chapterTitleName = chapters.find(
+                    (c) => c.id === lesson.chapter_id
+                  )?.title
+                  return (
+                    <div
+                      key={lesson.id}
+                      className="p-4 rounded-2xl border border-[#E5E2D9] bg-[#F8F7F3] flex items-start justify-between gap-3"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        {lesson.thumbnail_url && (
+                          <img
+                            src={lesson.thumbnail_url}
+                            alt={lesson.title}
+                            className="w-16 h-16 rounded-xl object-contain bg-white p-0.5 border border-[#E5E2D9] shrink-0"
+                          />
+                        )}
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="px-2 py-0.5 rounded-lg bg-[#145B36] text-white text-xs font-bold">
+                              {lesson.order_index || lesson.level_order}
                             </span>
+                            {chapterTitleName && (
+                              <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-950 text-[11px] font-bold">
+                                باب {chapterTitleName}
+                              </span>
+                            )}
+                            <h4 className="font-bold text-sm text-[#202B24]">
+                              {lesson.title}
+                            </h4>
+                          </div>
+                          {lesson.description && (
+                            <p className="text-xs text-[#526058] line-clamp-2">
+                              {lesson.description}
+                            </p>
                           )}
-                          <h4 className="font-bold text-sm text-[#1E293B]">
-                            {lesson.title}
-                          </h4>
                         </div>
-                        <p className="text-xs text-slate-600 line-clamp-2">
-                          {lesson.description}
-                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => startEditLesson(lesson)}
+                          className="p-2 min-h-[42px] min-w-[42px] rounded-xl bg-white border border-[#CFCBC0] text-[#202B24] hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                          aria-label={`تعديل درس ${lesson.title}`}
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmDelete({
+                              kind: 'lesson',
+                              id: lesson.id,
+                              title: lesson.title,
+                            })
+                          }
+                          className="p-2 min-h-[42px] min-w-[42px] rounded-xl bg-rose-50 border border-rose-200 text-[#C62828] hover:bg-rose-100 flex items-center justify-center cursor-pointer"
+                          aria-label={`حذف درس ${lesson.title}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
                     </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => startEditLesson(lesson)}
-                        className="p-2 min-h-[38px] min-w-[38px] rounded-xl bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 flex items-center justify-center"
-                        aria-label="تعديل الدرس"
-                      >
-                        <Edit3 className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteLesson(lesson.id)}
-                        className="p-2 min-h-[38px] min-w-[38px] rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 flex items-center justify-center"
-                        aria-label="حذف الدرس"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
+                  )
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}
+
+      {/* 3. INDEPENDENT ASSIGNMENTS MANAGER (WITH PREREQUISITE LESSONS LOCKING) */}
+      {mode === 'assignments' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-6 bg-white rounded-3xl border-2 border-[#C6A334]/45 shadow-2xs p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-[#EFECE4] pb-3">
+              <div>
+                <h2 className="text-lg font-extrabold text-[#145B36]">
+                  {editingAssignmentId
+                    ? 'تعديل الواجب'
+                    : 'إضافة واجب مستقل جديد'}
+                </h2>
+                <p className="text-xs text-[#526058] mt-0.5">
+                  يظهر هذا الواجب في خانة «الواجبات» فقط، ويمكنك ربطه بدروس معينة يظل مغلقاً حتى يسمعها الطالب.
+                </p>
+              </div>
+              {editingAssignmentId && (
+                <button
+                  type="button"
+                  onClick={resetAssignmentForm}
+                  className="text-xs font-bold text-[#526058] hover:text-[#202B24] shrink-0 cursor-pointer"
+                >
+                  إلغاء التعديل
+                </button>
+              )}
+            </div>
+
+            <form
+              onSubmit={(e) => void handleSaveAssignment(e)}
+              className="space-y-4"
+            >
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-[#202B24]">
+                  الباب المرتبط (اختياري)
+                </label>
+                <select
+                  value={assignmentChapterId}
+                  onChange={(e) => setAssignmentChapterId(e.target.value)}
+                  className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] bg-white text-sm"
+                >
+                  <option value="">-- عام (غير مرتبط بباب محدد) --</option>
+                  {chapters.map((ch) => (
+                    <option key={ch.id} value={ch.id}>
+                      باب {ch.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-4 gap-3">
+                <div className="col-span-1 space-y-1">
+                  <label className="block text-xs font-bold text-[#202B24]">
+                    الترتيب
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={assignmentOrder}
+                    onChange={(e) =>
+                      setAssignmentOrder(Number(e.target.value) || 1)
+                    }
+                    className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] text-sm text-center"
+                  />
+                </div>
+                <div className="col-span-3 space-y-1">
+                  <label className="block text-xs font-bold text-[#202B24]">
+                    عنوان الواجب *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={assignmentTitle}
+                    onChange={(e) => setAssignmentTitle(e.target.value)}
+                    placeholder="مثال: واجب تطبيق أحكام الإظهار والإدغام"
+                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-[#202B24]">
+                  تعليمات الواجب المطلوبة من الطالب
+                </label>
+                <textarea
+                  rows={2}
+                  value={assignmentDesc}
+                  onChange={(e) => setAssignmentDesc(e.target.value)}
+                  placeholder="مثال: اقرأ الآيات بتأنٍّ وطبق أحكام الغنة والإخفاء ثم أرسل التسجيل."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#CFCBC0] text-sm"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-[#202B24]">
+                  الآيات القرآنية المطلوبة للتلاوة (اختياري)
+                </label>
+                <textarea
+                  rows={4}
+                  value={assignmentQuran}
+                  onChange={(e) => setAssignmentQuran(e.target.value)}
+                  placeholder="اكتب الآيات بالتشكيل..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#CFCBC0] text-base font-quran leading-loose"
+                />
+              </div>
+
+              {/* PREREQUISITE LESSONS CHECKLIST */}
+              <div className="rounded-2xl bg-[#F8F7F3] border-2 border-[#145B36]/25 p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2 flex-wrap">
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-extrabold text-[#145B36] flex items-center gap-1.5">
+                      <Lock className="w-4 h-4 text-[#C6A334]" />
+                      ربط الواجب بدروس معينة (شرط فتح الواجب)
+                    </p>
+                    <p className="text-xs text-[#526058]">
+                      حدد الدروس التي يجب أن يسمعها الطالب بنسبة ٧٠٪+ ليُفتح له هذا الواجب.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={prereqChapterFilter}
+                    aria-label="تصفية الدروس المطلوبة حسب الباب"
+                    onChange={(e) => setPrereqChapterFilter(e.target.value)}
+                    className="px-3 py-1.5 min-h-[38px] rounded-xl border border-[#CFCBC0] bg-white text-xs font-bold"
+                  >
+                    <option value="all">كل الأبواب</option>
+                    {chapters.map((ch) => (
+                      <option key={ch.id} value={ch.id}>
+                        باب {ch.title}
+                      </option>
+                    ))}
+                  </select>
+
+                  {filteredPrereqChoices.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const allIds = filteredPrereqChoices.map((l) => l.id)
+                          setRequiredLessonIds((prev) =>
+                            Array.from(new Set([...prev, ...allIds]))
+                          )
+                        }}
+                        className="px-2.5 py-1.5 min-h-[36px] rounded-lg bg-white border border-[#CFCBC0] text-xs font-bold text-[#145B36] hover:bg-emerald-50 cursor-pointer"
+                      >
+                        تحديد المعروض
+                      </button>
+                      {requiredLessonIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setRequiredLessonIds([])}
+                          className="px-2.5 py-1.5 min-h-[36px] rounded-lg bg-white border border-rose-200 text-xs font-bold text-[#C62828] hover:bg-rose-50 cursor-pointer"
+                        >
+                          إلغاء التحديد
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {educationalLessons.length === 0 ? (
+                  <p className="text-xs text-[#526058] py-3 text-center bg-white rounded-xl border border-[#E5E2D9]">
+                    أضف دروساً في تبويب «إدارة الدروس» أولاً لتتمكن من ربط الواجب بها.
+                  </p>
+                ) : (
+                  <div className="max-h-60 overflow-y-auto space-y-1.5 pl-1">
+                    {filteredPrereqChoices.map((lesson) => {
+                      const checked = requiredLessonIds.includes(lesson.id)
+                      const chTitle = chapters.find(
+                        (c) => c.id === lesson.chapter_id
+                      )?.title
+                      return (
+                        <label
+                          key={lesson.id}
+                          className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                            checked
+                              ? 'bg-emerald-50/90 border-[#145B36]'
+                              : 'bg-white border-[#E5E2D9] hover:border-[#C6A334]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => togglePrereqLesson(lesson.id)}
+                              className="w-4 h-4 accent-[#145B36] shrink-0 cursor-pointer"
+                            />
+                            <span className="text-xs sm:text-sm font-bold text-[#202B24] truncate">
+                              الدرس {lesson.order_index || lesson.level_order}:{' '}
+                              {lesson.title}
+                            </span>
+                          </div>
+                          {chTitle && (
+                            <span className="text-[11px] font-bold text-[#8B6914] bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md shrink-0">
+                              {chTitle}
+                            </span>
+                          )}
+                        </label>
+                      )
+                    })}
+                  </div>
+                )}
+
+                <div
+                  className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-2 ${
+                    requiredLessonIds.length > 0
+                      ? 'bg-amber-50 border border-amber-300 text-amber-950'
+                      : 'bg-emerald-50 border border-emerald-200 text-[#145B36]'
+                  }`}
+                >
+                  {requiredLessonIds.length > 0 ? (
+                    <>
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        سيظل الواجب مغلقاً حتى يُكمل الطالب سماع ({requiredLessonIds.length}) دروس محددة بنسبة ٧٠٪+.
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Unlock className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        الواجب مفتوح مباشرة للطلاب فور نشره (لم يتم اشتراط دروس معينة).
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Assignment Attachments (Optional) */}
+              <div className="rounded-2xl bg-[#F8F7F3] border border-[#E5E2D9] p-4 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#145B36]">
+                  <Paperclip className="w-4 h-4 text-[#C6A334]" />
+                  <span>ملحقات الواجب (اختياري — PDF / صور / روابط)</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <select
+                    value={assAttType}
+                    onChange={(e) =>
+                      setAssAttType(e.target.value as LessonAttachmentType)
+                    }
+                    className="px-3 py-2 min-h-[40px] rounded-xl border border-[#CFCBC0] bg-white text-xs font-bold"
+                  >
+                    <option value="pdf">ملف PDF</option>
+                    <option value="image">صورة</option>
+                    <option value="link">رابط إضافي</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={assAttTitle}
+                    onChange={(e) => setAssAttTitle(e.target.value)}
+                    placeholder="اسم الملحق (مثال: ورقة التدريب)"
+                    className="sm:col-span-2 px-3 py-2 min-h-[40px] rounded-xl border border-[#CFCBC0] bg-white text-xs"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {assAttType !== 'link' && (
+                    <label className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-amber-50 border border-[#C6A334]/60 text-[#8B6914] text-xs font-bold cursor-pointer hover:bg-amber-100">
+                      {isUploadingAssAtt ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <FileText className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {isUploadingAssAtt ? 'جاري الرفع...' : 'رفع ملف'}
+                      </span>
+                      <input
+                        type="file"
+                        accept={assAttType === 'pdf' ? 'application/pdf' : 'image/*'}
+                        disabled={isUploadingAssAtt}
+                        onChange={(e) =>
+                          void handleUploadAttachmentFile(e, 'assignment')
+                        }
+                        className="hidden"
+                      />
+                    </label>
+                  )}
+
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={assAttUrl}
+                    onChange={(e) => setAssAttUrl(e.target.value)}
+                    placeholder="أو الصق الرابط https://..."
+                    className="flex-1 min-w-[160px] px-3 py-2 min-h-[40px] rounded-xl border border-[#CFCBC0] bg-white text-xs text-right"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={handleAddAssUrlAttachment}
+                    className="inline-flex items-center gap-1 px-3 py-2 min-h-[40px] rounded-xl bg-[#145B36] text-white text-xs font-bold hover:bg-[#1D7548] cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    إضافة
+                  </button>
+                </div>
+
+                {assignmentAttachments.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    {assignmentAttachments.map((att) => (
+                      <div
+                        key={att.id}
+                        className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-[#E5E2D9] text-xs"
+                      >
+                        <span className="font-bold truncate">{att.title}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAssignmentAttachments((prev) =>
+                              prev.filter((a) => a.id !== att.id)
+                            )
+                          }
+                          className="text-[#C62828] hover:bg-rose-50 p-1 rounded-lg cursor-pointer"
+                          aria-label="حذف الملحق"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSavingAssignment}
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[48px] rounded-xl bg-[#145B36] text-white font-bold text-sm hover:bg-[#1D7548] disabled:opacity-60 cursor-pointer"
+              >
+                {isSavingAssignment ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Mic className="w-4 h-4 text-[#FDE68A]" />
+                )}
+                {editingAssignmentId
+                  ? 'حفظ تعديلات الواجب'
+                  : 'نشر الواجب في خانة «الواجبات»'}
+              </button>
+            </form>
+          </div>
+
+          <div className="lg:col-span-6 bg-white rounded-3xl border border-[#E5E2D9] shadow-2xs p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <h3 className="text-base font-extrabold text-[#202B24]">
+                الواجبات الحالية ({visibleManagedAssignments.length})
+              </h3>
+              {assignmentItems.length > 4 && (
+                <div className="relative w-full sm:w-56">
+                  <Search className="w-4 h-4 text-[#526058] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={assignmentListSearch}
+                    onChange={(e) => setAssignmentListSearch(e.target.value)}
+                    placeholder="ابحث في الواجبات..."
+                    aria-label="ابحث في قائمة الواجبات"
+                    className="w-full pr-9 pl-3 py-2 min-h-[40px] rounded-xl border border-[#CFCBC0] text-xs outline-none focus:border-[#145B36]"
+                  />
+                </div>
+              )}
+            </div>
+
+            {visibleManagedAssignments.length === 0 ? (
+              <p className="text-center py-8 text-sm text-[#526058] bg-[#F8F7F3] rounded-2xl">
+                لم تتم إضافة واجبات مستقلة بعد. أضف أول واجب من النموذج المجاور.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {visibleManagedAssignments.map((item) => {
+                  const chapterTitleName = chapters.find(
+                    (c) => c.id === item.chapter_id
+                  )?.title
+                  const reqIds = getRequiredLessonIds(item)
+                  const reqLessons = educationalLessons.filter((l) =>
+                    reqIds.includes(l.id)
+                  )
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="p-4 rounded-2xl border border-[#E5E2D9] bg-[#F8F7F3] flex items-start justify-between gap-3"
+                    >
+                      <div className="space-y-2 min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2 py-0.5 rounded-lg bg-[#C6A334] text-[#202B24] text-xs font-extrabold">
+                            واجب {item.order_index || item.level_order}
+                          </span>
+                          {chapterTitleName && (
+                            <span className="px-2 py-0.5 rounded-lg bg-white border border-[#E5E2D9] text-[#526058] text-[11px] font-bold">
+                              باب {chapterTitleName}
+                            </span>
+                          )}
+                        </div>
+                        <h4 className="font-bold text-sm sm:text-base text-[#202B24]">
+                          {item.title}
+                        </h4>
+                        {item.description && (
+                          <p className="text-xs text-[#526058] line-clamp-2">
+                            {item.description}
+                          </p>
+                        )}
+
+                        {reqLessons.length > 0 ? (
+                          <div className="space-y-1 pt-1">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#145B36]">
+                              <Lock className="w-3 h-3 text-[#C6A334]" />
+                              مغلق حتى إتمام سماع ({reqLessons.length}):
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {reqLessons.map((rl) => (
+                                <span
+                                  key={rl.id}
+                                  className="px-2 py-0.5 rounded-md bg-white border border-[#E5E2D9] text-[11px] font-semibold text-[#202B24]"
+                                >
+                                  الدرس {rl.order_index || rl.level_order}:{' '}
+                                  {rl.title}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#16804A]">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            مفتوح مباشرة للطلاب
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => startEditAssignment(item)}
+                          className="p-2 min-h-[42px] min-w-[42px] rounded-xl bg-white border border-[#CFCBC0] text-[#202B24] hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                          aria-label={`تعديل واجب ${item.title}`}
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmDelete({
+                              kind: 'assignment',
+                              id: item.id,
+                              title: item.title,
+                            })
+                          }
+                          className="p-2 min-h-[42px] min-w-[42px] rounded-xl bg-rose-50 border border-rose-200 text-[#C62828] hover:bg-rose-100 flex items-center justify-center cursor-pointer"
+                          aria-label={`حذف واجب ${item.title}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        isOpen={Boolean(confirmDelete)}
+        title={
+          confirmDelete?.kind === 'chapter'
+            ? 'تأكيد حذف الباب الدراسي'
+            : confirmDelete?.kind === 'assignment'
+              ? 'تأكيد حذف الواجب'
+              : 'تأكيد حذف الدرس'
+        }
+        description={
+          confirmDelete?.kind === 'chapter'
+            ? `هل أنت متأكد من حذف «${confirmDelete.title}»؟ قد يؤثر ذلك على عرض الدروس المرتبطة بهذا الباب.`
+            : confirmDelete?.kind === 'assignment'
+              ? `هل أنت متأكد من حذف واجب «${confirmDelete?.title ?? ''}»؟ لا يمكن التراجع عن هذا الإجراء.`
+              : `هل أنت متأكد من حذف درس «${confirmDelete?.title ?? ''}»؟ لا يمكن التراجع عن هذا الإجراء.`
+        }
+        confirmLabel="نعم، احذف نهائياً"
+        cancelLabel="إلغاء"
+        variant="danger"
+        isLoading={isDeletingItem}
+        onConfirm={() => void handleConfirmDelete()}
+        onCancel={() => setConfirmDelete(null)}
+      />
     </div>
   )
 }

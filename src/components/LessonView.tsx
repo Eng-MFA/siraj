@@ -5,19 +5,21 @@ import {
   Bell,
   BellRing,
   BookOpen,
-  CheckCircle2,
+  ClipboardCheck,
   ExternalLink,
   FileText,
+  Film,
   FolderOpen,
+  Headphones,
   Layers,
   Lock,
-  LogIn,
-  Palette,
+  Mic,
   Paperclip,
   PlayCircle,
+  Search,
   Sparkles,
+  X,
 } from 'lucide-react'
-import { supabase, uploadAudioBlob } from '../lib/supabase'
 import type {
   Chapter,
   Lesson,
@@ -25,13 +27,23 @@ import type {
   Profile,
   Submission,
 } from '../types/database'
-import { STATUS_META } from '../utils/formatters'
-import { renderTajweedQuranText } from '../utils/tajweedHighlighter'
+import {
+  buildLatestSubmissionMap,
+  getAssignmentPrerequisiteStatus,
+  getAssignmentStatusMeta,
+  getLessonProgressMeta,
+  getLessonTypeInfo,
+  getRequiredLessonIds,
+  getVisibleAttachments,
+  isAssignmentItem,
+  isEducationalLesson,
+  isLessonUnlockedInChapter,
+} from '../utils/formatters'
 import { getYouTubeThumbnailUrl } from '../utils/youtube'
 import { AnnouncementsBanner } from './AnnouncementsBanner'
 import { DualMediaPlayer } from './DualMediaPlayer'
 import { useToast } from './ToastProvider'
-import { VoiceRecorder } from './VoiceRecorder'
+import { EmptyState, PageHeader, ProgressBar, StatusBadge } from './ui/Primitives'
 
 interface LessonViewProps {
   chapters: Chapter[]
@@ -45,6 +57,7 @@ interface LessonViewProps {
   homeResetKey?: number
   focusedLessonId?: string | null
   onClearFocusedLesson?: () => void
+  onLessonOpened?: (lessonId: string) => void
   onSaveLessonProgress: (
     lessonId: string,
     progressPercent: number,
@@ -52,8 +65,11 @@ interface LessonViewProps {
   ) => Promise<void>
   onToggleChapterSubscription: (chapterId: string) => Promise<void>
   onOpenAuth: (tab?: 'login' | 'register') => void
-  onSubmissionCreated: () => Promise<void>
+  onOpenAssignmentForLesson: (lessonId: string) => void
+  onOpenCorrectionForLesson: (submissionId?: string) => void
 }
+
+type LessonFilterStatus = 'all' | 'not_started' | 'in_progress' | 'completed'
 
 export function LessonView({
   chapters,
@@ -67,22 +83,26 @@ export function LessonView({
   homeResetKey = 0,
   focusedLessonId,
   onClearFocusedLesson,
+  onLessonOpened,
   onSaveLessonProgress,
   onToggleChapterSubscription,
   onOpenAuth,
-  onSubmissionCreated,
+  onOpenAssignmentForLesson,
+  onOpenCorrectionForLesson,
 }: LessonViewProps) {
   const { showToast } = useToast()
   const [selectedChapterId, setSelectedChapterId] = useState<string | null>(null)
   const [selectedLessonId, setSelectedLessonId] = useState<string | null>(null)
-  const [colorCodedTajweed, setColorCodedTajweed] = useState(true)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState<LessonFilterStatus>('all')
   const [togglingSubId, setTogglingSubId] = useState<string | null>(null)
 
-  // Clicking the Siraj logo resets back to the home Chapters view
   useEffect(() => {
     if (homeResetKey > 0) {
       setSelectedChapterId(null)
       setSelectedLessonId(null)
+      setSearchQuery('')
+      setStatusFilter('all')
     }
   }, [homeResetKey])
 
@@ -91,62 +111,47 @@ export function LessonView({
     currentUser?.role === 'supervisor' ||
     currentUser?.role === 'admin'
 
-  const latestSubmissionByLesson = useMemo(() => {
-    const map = new Map<string, Submission>()
-    for (const sub of submissions) {
-      const existing = map.get(sub.lesson_id)
-      if (
-        !existing ||
-        new Date(sub.created_at).getTime() >
-          new Date(existing.created_at).getTime()
-      ) {
-        map.set(sub.lesson_id, sub)
-      }
-    }
-    return map
-  }, [submissions])
+  const educationalLessons = useMemo(
+    () => lessons.filter(isEducationalLesson),
+    [lessons]
+  )
 
-  const checkLessonUnlockedInList = useCallback(
-    (list: Lesson[], indexInList: number): boolean => {
-      if (isStaff || indexInList <= 0) return true
-      for (let i = 0; i < indexInList; i++) {
-        const prevLesson = list[i]
-        if (!prevLesson) continue
-        const prevDone =
-          Boolean(lessonProgressMap[prevLesson.id]?.completed) ||
-          latestSubmissionByLesson.get(prevLesson.id)?.status === 'approved'
-        if (!prevDone) return false
-      }
-      return true
-    },
-    [isStaff, lessonProgressMap, latestSubmissionByLesson]
+  const assignmentItems = useMemo(
+    () => lessons.filter(isAssignmentItem),
+    [lessons]
+  )
+
+  const latestSubmissionByLesson = useMemo(
+    () => buildLatestSubmissionMap(submissions),
+    [submissions]
+  )
+
+  const checkUnlocked = useCallback(
+    (lesson: Lesson): boolean =>
+      isLessonUnlockedInChapter(
+        lesson,
+        educationalLessons,
+        lessonProgressMap,
+        latestSubmissionByLesson,
+        isStaff
+      ),
+    [educationalLessons, lessonProgressMap, latestSubmissionByLesson, isStaff]
   )
 
   useEffect(() => {
-    if (!focusedLessonId || lessons.length === 0) return
-    const target = lessons.find((l) => l.id === focusedLessonId)
+    if (!focusedLessonId || educationalLessons.length === 0) return
+    const target = educationalLessons.find((l) => l.id === focusedLessonId)
     if (target) {
       const chId = target.chapter_id ?? '__all__'
-      const siblings = (
-        chId === '__all__'
-          ? lessons
-          : lessons.filter((l) => l.chapter_id === chId)
-      )
-        .slice()
-        .sort(
-          (a, b) =>
-            (a.order_index || a.level_order) - (b.order_index || b.level_order)
-        )
-      const targetIdx = siblings.findIndex((l) => l.id === target.id)
-      const unlocked = checkLessonUnlockedInList(siblings, targetIdx)
-
+      const unlocked = checkUnlocked(target)
       setSelectedChapterId(chId)
       if (unlocked) {
         setSelectedLessonId(target.id)
+        onLessonOpened?.(target.id)
       } else {
         setSelectedLessonId(null)
         showToast(
-          'يرجى إكمال الدروس السابقة بنسبة ٧٠٪ أولاً لفتح هذا الدرس بالترتيب',
+          'يرجى إكمال الدروس السابقة بنسبة ٧٠٪ أولاً لفتح هذا الدرس بالترتيب.',
           'warning'
         )
       }
@@ -154,9 +159,10 @@ export function LessonView({
     }
   }, [
     focusedLessonId,
-    lessons,
-    checkLessonUnlockedInList,
+    educationalLessons,
+    checkUnlocked,
     onClearFocusedLesson,
+    onLessonOpened,
     showToast,
   ])
 
@@ -165,38 +171,102 @@ export function LessonView({
     return chapters.find((c) => c.id === selectedChapterId) ?? null
   }, [chapters, selectedChapterId])
 
-  const chapterLessons = useMemo(() => {
-    if (!selectedChapterId) return []
+  const baseLessonPool = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
     const list =
-      selectedChapterId === '__all__'
-        ? lessons
-        : lessons.filter((l) => l.chapter_id === selectedChapterId)
+      selectedChapterId === null
+        ? q
+          ? educationalLessons
+          : []
+        : selectedChapterId === '__all__'
+          ? educationalLessons
+          : educationalLessons.filter((l) => l.chapter_id === selectedChapterId)
+
     return list
       .slice()
       .sort(
         (a, b) =>
           (a.order_index || a.level_order) - (b.order_index || b.level_order)
       )
-  }, [lessons, selectedChapterId])
+      .filter((l) => {
+        if (q) {
+          const matchText =
+            l.title.toLowerCase().includes(q) ||
+            (l.description ?? '').toLowerCase().includes(q) ||
+            (l.tajweed_rules_summary ?? '').toLowerCase().includes(q)
+          if (!matchText) return false
+        }
+        if (statusFilter !== 'all') {
+          const meta = getLessonProgressMeta(
+            lessonProgressMap[l.id],
+            checkUnlocked(l)
+          )
+          if (statusFilter === 'completed' && meta.key !== 'completed') return false
+          if (statusFilter === 'in_progress' && meta.key !== 'in_progress') {
+            return false
+          }
+          if (
+            statusFilter === 'not_started' &&
+            meta.key !== 'not_started' &&
+            meta.key !== 'locked'
+          ) {
+            return false
+          }
+        }
+        return true
+      })
+  }, [
+    educationalLessons,
+    selectedChapterId,
+    searchQuery,
+    statusFilter,
+    lessonProgressMap,
+    checkUnlocked,
+  ])
+
+  const chapterOrderedLessons = useMemo(() => {
+    if (!selectedChapterId) return []
+    const list =
+      selectedChapterId === '__all__'
+        ? educationalLessons
+        : educationalLessons.filter((l) => l.chapter_id === selectedChapterId)
+    return list
+      .slice()
+      .sort(
+        (a, b) =>
+          (a.order_index || a.level_order) - (b.order_index || b.level_order)
+      )
+  }, [educationalLessons, selectedChapterId])
 
   const activeLesson = useMemo(() => {
     if (!selectedLessonId) return null
-    return lessons.find((l) => l.id === selectedLessonId) ?? null
-  }, [lessons, selectedLessonId])
-
-  // Strict sequential unlock: Lesson 0 is open; Lesson i opens only after EVERY previous lesson (0..i-1) is completed (70%+)
-  const isLessonUnlocked = (indexInChapter: number): boolean =>
-    checkLessonUnlockedInList(chapterLessons, indexInChapter)
+    return educationalLessons.find((l) => l.id === selectedLessonId) ?? null
+  }, [educationalLessons, selectedLessonId])
 
   const activeLessonIndex = activeLesson
-    ? chapterLessons.findIndex((l) => l.id === activeLesson.id)
+    ? chapterOrderedLessons.findIndex((l) => l.id === activeLesson.id)
     : -1
   const nextLessonInChapter =
-    activeLessonIndex >= 0 && activeLessonIndex + 1 < chapterLessons.length
-      ? chapterLessons[activeLessonIndex + 1]
+    activeLessonIndex >= 0 && activeLessonIndex + 1 < chapterOrderedLessons.length
+      ? chapterOrderedLessons[activeLessonIndex + 1]
       : null
   const isNextLessonUnlocked =
-    nextLessonInChapter !== null && isLessonUnlocked(activeLessonIndex + 1)
+    nextLessonInChapter !== null && checkUnlocked(nextLessonInChapter)
+
+  const handleOpenLesson = (lesson: Lesson) => {
+    if (!checkUnlocked(lesson)) {
+      showToast(
+        'هذا الدرس مغلق حالياً. أكمل الدرس السابق بنسبة ٧٠٪ لفتحه بالترتيب.',
+        'warning'
+      )
+      return
+    }
+    if (!selectedChapterId && lesson.chapter_id) {
+      setSelectedChapterId(lesson.chapter_id)
+    }
+    setSelectedLessonId(lesson.id)
+    onLessonOpened?.(lesson.id)
+  }
 
   const handleSubscribeClick = async (chapterId: string) => {
     if (!currentUser) {
@@ -212,42 +282,10 @@ export function LessonView({
     }
   }
 
-  const handleUploadRecitation = async (blob: Blob, durationSeconds: number) => {
-    if (!supabase || !currentUser || !activeLesson) {
-      showToast('يرجى تسجيل الدخول أولاً لإرسال التلاوة', 'warning')
-      onOpenAuth('login')
-      return
-    }
-
-    try {
-      const storagePath = await uploadAudioBlob(blob, 'students', currentUser.id)
-      const { error } = await supabase.from('submissions').insert({
-        student_id: currentUser.id,
-        lesson_id: activeLesson.id,
-        audio_url: storagePath,
-        duration_seconds: durationSeconds,
-        status: 'pending',
-      })
-
-      if (error) {
-        showToast(`تعذر حفظ الواجب: ${error.message}`, 'error')
-        return
-      }
-
-      showToast(
-        'تم إرسال تلاوتك بنجاح! وصل إشعار للشيخ والمشرف للمراجعة.',
-        'success'
-      )
-      await onSubmissionCreated()
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'حدث خطأ أثناء رفع التسجيل الصوتي',
-        'error'
-      )
-    }
-  }
-
-  const uncategorizedCount = lessons.filter((l) => !l.chapter_id).length
+  const uncategorizedCount = educationalLessons.filter((l) => !l.chapter_id).length
+  const isShowingLessonGrid =
+    !activeLesson &&
+    (selectedChapterId !== null || searchQuery.trim().length > 0)
 
   return (
     <div className="space-y-6">
@@ -255,96 +293,243 @@ export function LessonView({
         <AnnouncementsBanner refreshTrigger={announcementRefreshKey} />
       )}
 
-      {/* LEVEL 1: CHAPTERS LIST (الأبواب الدراسية) */}
-      {!selectedChapterId && !activeLesson && (
-        <div className="space-y-5">
-          <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-[#0F5132] flex items-center justify-center shrink-0">
-                <Layers className="w-6 h-6" />
-              </div>
-              <div>
-                <h1 className="text-lg sm:text-xl font-extrabold text-[#1E293B]">
-                  الأبواب الدراسية لمنهج سراج
-                </h1>
-                <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                  اختر الباب لعرض دروسه، واشترك ليصلك إشعار فوري عند نزول أي درس جديد
-                </p>
-              </div>
-            </div>
-            <span className="text-xs font-bold text-[#0F5132] bg-emerald-50 px-3 py-1.5 rounded-full border border-emerald-200 self-start sm:self-center">
-              {chapters.length} {chapters.length === 1 ? 'باب متاح' : 'أبواب متاحة'}
-            </span>
-          </div>
+      {/* SECTION HEADER + SEARCH (shown on Chapters & Lesson Grid views) */}
+      {!activeLesson && (
+        <div className="space-y-4">
+          <PageHeader
+            title={
+              selectedChapterId === null
+                ? 'الدروس التعليمية'
+                : activeChapter
+                  ? `باب ${activeChapter.title}`
+                  : 'جميع الدروس'
+            }
+            subtitle={
+              selectedChapterId === null
+                ? 'اختر الباب لبدء تعلم أحكام التجويد ومشاهدة الشروحات والملخصات بالترتيب'
+                : activeChapter?.description ||
+                  'تصفح دروس هذا الباب وتابع تقدمك في المشاهدة والاستماع'
+            }
+            icon={<BookOpen className="w-6 h-6" />}
+            badge={
+              <span className="text-xs sm:text-sm font-bold text-[#145B36] bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200">
+                {selectedChapterId === null
+                  ? `${chapters.length} ${chapters.length === 1 ? 'باب' : 'أبواب'}`
+                  : `${baseLessonPool.length} ${baseLessonPool.length === 1 ? 'درس' : 'دروس'}`}
+              </span>
+            }
+            actions={
+              <>
+                {selectedChapterId !== null && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedChapterId(null)
+                      setStatusFilter('all')
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#F8F7F3] border border-[#DFDBD0] text-[#202B24] hover:border-[#145B36] hover:text-[#145B36] text-sm font-bold transition-colors cursor-pointer"
+                  >
+                    <ArrowRight className="w-4 h-4" />
+                    كل الأبواب
+                  </button>
+                )}
 
+                {activeChapter && (
+                  <button
+                    type="button"
+                    disabled={togglingSubId === activeChapter.id}
+                    onClick={() => void handleSubscribeClick(activeChapter.id)}
+                    className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border text-sm font-bold transition-colors cursor-pointer ${
+                      subscribedChapterIds.includes(activeChapter.id)
+                        ? 'bg-amber-50 border-[#C6A334] text-[#8B6914]'
+                        : 'bg-[#145B36] border-[#145B36] text-white hover:bg-[#1D7548]'
+                    }`}
+                  >
+                    {subscribedChapterIds.includes(activeChapter.id) ? (
+                      <>
+                        <BellRing className="w-4 h-4" />
+                        مشترك في التنبيهات
+                      </>
+                    ) : (
+                      <>
+                        <Bell className="w-4 h-4" />
+                        اشتراك في الباب
+                      </>
+                    )}
+                  </button>
+                )}
+              </>
+            }
+          />
+
+          {/* Search & Filter Toolbar */}
+          {educationalLessons.length > 0 && (
+            <div className="bg-white rounded-2xl border border-[#E5E2D9] p-3.5 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="relative flex-1 md:max-w-md">
+                <Search className="w-4 h-4 text-[#526058] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="ابحث عن درس بالعنوان أو الموضوع..."
+                  aria-label="ابحث في الدروس"
+                  className="w-full pr-10 pl-10 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] bg-[#F8F7F3]/60 focus:bg-white focus:border-[#145B36] outline-none text-sm text-[#202B24]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="مسح البحث"
+                    className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-[#526058] hover:bg-slate-200 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              {isShowingLessonGrid && (
+                <div
+                  role="group"
+                  aria-label="تصفية الدروس حسب حالة المشاهدة"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  {(
+                    [
+                      { key: 'all', label: 'الكل' },
+                      { key: 'not_started', label: 'لم يبدأ' },
+                      { key: 'in_progress', label: 'قيد المشاهدة' },
+                      { key: 'completed', label: 'مكتمل' },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      aria-pressed={statusFilter === item.key}
+                      onClick={() => setStatusFilter(item.key)}
+                      className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs sm:text-sm font-bold border transition-colors cursor-pointer ${
+                        statusFilter === item.key
+                          ? 'bg-[#145B36] text-white border-[#145B36]'
+                          : 'bg-[#F8F7F3] text-[#202B24] border-[#E5E2D9] hover:border-[#C6A334]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* LEVEL 1: CHAPTERS GRID */}
+      {!activeLesson && !isShowingLessonGrid && (
+        <>
           {isLoadingLessons ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
               {[1, 2, 3].map((i) => (
-                <div key={i} className="h-72 rounded-3xl bg-white border border-slate-200 animate-pulse" />
+                <div
+                  key={i}
+                  className="h-80 rounded-3xl bg-white border border-[#E5E2D9] animate-pulse"
+                />
               ))}
             </div>
-          ) : chapters.length === 0 && lessons.length === 0 ? (
-            <div className="bg-white rounded-3xl border border-slate-200 p-10 text-center text-sm text-slate-500">
-              لم تتم إضافة أبواب أو دروس بعد.
-            </div>
+          ) : chapters.length === 0 && educationalLessons.length === 0 ? (
+            <EmptyState
+              icon={<Layers className="w-7 h-7" />}
+              title="لا توجد دروس متاحة حالياً."
+              description="سيتم نشر الأبواب والدروس التعليمية هنا فور إضافتها من قِبل المشايخ والإدارة."
+            />
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
               {chapters.map((chapter) => {
-                const count = lessons.filter(
+                const chapterLessonList = educationalLessons.filter(
                   (l) => l.chapter_id === chapter.id
+                )
+                const completedCount = chapterLessonList.filter(
+                  (l) => lessonProgressMap[l.id]?.completed
                 ).length
+                const chapterPct =
+                  chapterLessonList.length > 0
+                    ? Math.round((completedCount / chapterLessonList.length) * 100)
+                    : 0
                 const isSubscribed = subscribedChapterIds.includes(chapter.id)
                 const isToggling = togglingSubId === chapter.id
 
                 return (
-                  <div
+                  <article
                     key={chapter.id}
-                    className="bg-white rounded-3xl border border-slate-200/90 hover:border-[#C59B27] shadow-xs overflow-hidden flex flex-col justify-between transition-all group"
+                    className="bg-white rounded-3xl border border-[#E5E2D9] hover:border-[#C6A334] shadow-2xs overflow-hidden flex flex-col justify-between transition-all group"
                   >
-                    {/* Clickable Chapter Cover & Info */}
                     <button
                       type="button"
                       onClick={() => setSelectedChapterId(chapter.id)}
-                      className="text-right flex-1 flex flex-col focus:outline-none"
+                      className="text-right flex-1 flex flex-col cursor-pointer"
                     >
-                      <div className="relative h-44 w-full bg-gradient-to-bl from-[#0F5132] via-[#145A32] to-[#0b3d25] overflow-hidden flex items-center justify-center">
-                        {chapter.thumbnail_url ? (
+                      {chapter.thumbnail_url ? (
+                        <div className="w-full bg-[#F8F7F3] border-b border-[#EFECE4] flex items-center justify-center overflow-hidden">
                           <img
                             src={chapter.thumbnail_url}
-                            alt={chapter.title}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            alt={`غلاف باب ${chapter.title}`}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-auto max-h-[380px] sm:h-52 sm:max-h-none object-contain mx-auto block"
                           />
-                        ) : (
+                        </div>
+                      ) : (
+                        <div className="h-40 sm:h-52 w-full bg-gradient-to-bl from-[#0F5132] via-[#145B36] to-[#0b3d25] overflow-hidden flex items-center justify-center">
                           <div className="text-center space-y-2 p-4">
-                            <div className="w-16 h-16 mx-auto rounded-2xl bg-white/10 border border-[#D4AF37]/40 flex items-center justify-center">
+                            <div className="w-16 h-16 mx-auto rounded-2xl bg-white/10 border border-[#C6A334]/50 flex items-center justify-center">
                               <BookOpen className="w-8 h-8 text-[#FDE68A]" />
                             </div>
-                            <span className="inline-block text-xs font-bold text-[#FDE68A]/90 tracking-wide">
+                            <span className="inline-block text-sm font-bold text-[#FDE68A]">
                               الباب {chapter.sort_order}
                             </span>
                           </div>
-                        )}
-                        <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-black/50 backdrop-blur-xs text-white text-xs font-bold">
-                          {count} {count === 1 ? 'درس' : 'دروس'}
-                        </span>
-                      </div>
+                        </div>
+                      )}
 
-                      <div className="p-5 space-y-2 flex-1">
-                        <h2 className="text-lg font-extrabold text-[#1E293B] group-hover:text-[#0F5132] transition-colors">
+                      <div className="p-4 sm:p-5 space-y-3 flex-1 w-full">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="px-2.5 py-0.5 rounded-lg bg-[#F8F7F3] border border-[#E5E2D9] text-[#526058] text-xs font-bold">
+                            الباب {chapter.sort_order}
+                          </span>
+                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[#145B36] text-xs font-bold">
+                            {chapterLessonList.length}{' '}
+                            {chapterLessonList.length === 1 ? 'درس' : 'دروس'}
+                          </span>
+                        </div>
+                        <h2 className="text-lg font-extrabold text-[#202B24] group-hover:text-[#145B36] transition-colors">
                           باب {chapter.title}
                         </h2>
-                        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed line-clamp-2">
-                          {chapter.description || 'تصفح دروس هذا الباب وسجّل تلاوتك.'}
+                        <p className="text-sm text-[#526058] leading-relaxed line-clamp-2">
+                          {chapter.description ||
+                            'تصفح الدروس التعليمية في هذا الباب وتابع تقدمك خطوة بخطوة.'}
                         </p>
+
+                        {currentUser && chapterLessonList.length > 0 && (
+                          <div className="space-y-1.5 pt-1">
+                            <div className="flex items-center justify-between text-xs font-bold text-[#526058]">
+                              <span>
+                                أتممت {completedCount} من {chapterLessonList.length}
+                              </span>
+                              <span className="text-[#145B36]">{chapterPct}%</span>
+                            </div>
+                            <ProgressBar
+                              value={chapterPct}
+                              label={`نسبة إكمال باب ${chapter.title}`}
+                              size="sm"
+                            />
+                          </div>
+                        )}
                       </div>
                     </button>
 
-                    {/* Footer Actions under the Chapter: Enter + Subscribe */}
-                    <div className="px-5 pb-5 pt-2 flex flex-col gap-2.5 border-t border-slate-100">
+                    <div className="px-5 pb-5 pt-3 flex flex-col gap-2.5 border-t border-[#EFECE4]">
                       <button
                         type="button"
                         onClick={() => setSelectedChapterId(chapter.id)}
-                        className="w-full py-2.5 min-h-[44px] rounded-xl bg-[#0F5132] text-white font-bold text-sm hover:bg-[#145A32] transition-colors flex items-center justify-center gap-2"
+                        className="w-full py-2.5 min-h-[46px] rounded-xl bg-[#145B36] text-white font-bold text-sm hover:bg-[#1D7548] transition-colors flex items-center justify-center gap-2 cursor-pointer"
                       >
                         <FolderOpen className="w-4 h-4 text-[#FDE68A]" />
                         دخول الباب وعرض الدروس
@@ -354,144 +539,126 @@ export function LessonView({
                         type="button"
                         disabled={isToggling}
                         onClick={() => void handleSubscribeClick(chapter.id)}
-                        className={`w-full py-2.5 min-h-[44px] rounded-xl border text-xs sm:text-sm font-bold transition-colors flex items-center justify-center gap-2 ${
+                        className={`w-full py-2.5 min-h-[44px] rounded-xl border text-xs sm:text-sm font-bold transition-colors flex items-center justify-center gap-2 cursor-pointer ${
                           isSubscribed
-                            ? 'bg-amber-50 border-[#C59B27] text-[#8B6914] hover:bg-amber-100'
-                            : 'bg-[#FAF8F5] border-slate-300 text-slate-700 hover:border-[#0F5132] hover:text-[#0F5132]'
+                            ? 'bg-amber-50 border-[#C6A334] text-[#8B6914] hover:bg-amber-100'
+                            : 'bg-[#F8F7F3] border-[#CFCBC0] text-[#202B24] hover:border-[#145B36] hover:text-[#145B36]'
                         }`}
                       >
                         {isSubscribed ? (
                           <>
-                            <BellRing className="w-4 h-4 text-[#C59B27]" />
-                            مشترك في إشعارات الباب ✓
+                            <BellRing className="w-4 h-4 text-[#C6A334]" />
+                            مشترك في إشعارات الباب
                           </>
                         ) : (
                           <>
                             <Bell className="w-4 h-4" />
-                            اشتراك في الباب (إشعار عند أي درس جديد)
+                            اشتراك في تنبيهات الدروس الجديدة
                           </>
                         )}
                       </button>
                     </div>
-                  </div>
+                  </article>
                 )
               })}
 
               {uncategorizedCount > 0 && (
-                <div className="bg-white rounded-3xl border border-slate-200 p-5 flex flex-col justify-between space-y-4">
+                <article className="bg-white rounded-3xl border border-[#E5E2D9] p-6 flex flex-col justify-between space-y-4">
                   <div className="space-y-2">
-                    <h2 className="text-lg font-extrabold text-[#1E293B]">
+                    <h2 className="text-lg font-extrabold text-[#202B24]">
                       دروس عامة
                     </h2>
-                    <p className="text-xs text-slate-600">
-                      {uncategorizedCount} دروس غير مصنفة ضمن باب محدد
+                    <p className="text-sm text-[#526058]">
+                      {uncategorizedCount} دروس تعليمية غير مصنفة ضمن باب محدد
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setSelectedChapterId('__all__')}
-                    className="w-full py-2.5 min-h-[44px] rounded-xl bg-[#0F5132] text-white font-bold text-sm"
+                    className="w-full py-2.5 min-h-[46px] rounded-xl bg-[#145B36] text-white font-bold text-sm hover:bg-[#1D7548] cursor-pointer"
                   >
                     عرض الدروس
                   </button>
-                </div>
+                </article>
               )}
             </div>
           )}
-        </div>
+        </>
       )}
 
-      {/* LEVEL 2: SQUARE LESSON GRID INSIDE CHAPTER */}
-      {selectedChapterId && !activeLesson && (
-        <div className="space-y-5">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setSelectedChapterId(null)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-xl bg-[#FAF8F5] border border-slate-200 text-slate-700 hover:border-[#0F5132] hover:text-[#0F5132] text-xs font-bold transition-colors shrink-0"
-              >
-                <ArrowRight className="w-4 h-4" />
-                الأبواب
-              </button>
-              <div>
-                <h1 className="text-lg sm:text-xl font-extrabold text-[#1E293B]">
-                  {activeChapter ? `باب ${activeChapter.title}` : 'جميع الدروس'}
-                </h1>
-                {activeChapter?.description && (
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {activeChapter.description}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {activeChapter && (
-              <button
-                type="button"
-                disabled={togglingSubId === activeChapter.id}
-                onClick={() => void handleSubscribeClick(activeChapter.id)}
-                className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border text-xs sm:text-sm font-bold transition-colors shrink-0 ${
-                  subscribedChapterIds.includes(activeChapter.id)
-                    ? 'bg-amber-50 border-[#C59B27] text-[#8B6914]'
-                    : 'bg-[#0F5132] border-[#0F5132] text-white hover:bg-[#145A32]'
-                }`}
-              >
-                {subscribedChapterIds.includes(activeChapter.id) ? (
-                  <>
-                    <BellRing className="w-4 h-4" />
-                    مشترك في إشعارات الباب ✓
-                  </>
-                ) : (
-                  <>
-                    <Bell className="w-4 h-4" />
-                    اشتراك في الباب
-                  </>
-                )}
-              </button>
-            )}
-          </div>
-
-          {chapterLessons.length === 0 ? (
-            <div className="bg-white rounded-3xl border border-slate-200 p-10 text-center text-sm text-slate-500">
-              لا توجد دروس مضافة في هذا الباب حتى الآن.
-            </div>
+      {/* LEVEL 2: LESSON CARDS GRID */}
+      {isShowingLessonGrid && (
+        <>
+          {baseLessonPool.length === 0 ? (
+            <EmptyState
+              icon={<Search className="w-7 h-7" />}
+              title={
+                searchQuery || statusFilter !== 'all'
+                  ? 'لم نجد نتائج مطابقة لبحثك.'
+                  : 'لا توجد دروس متاحة في هذا الباب حالياً.'
+              }
+              description={
+                searchQuery || statusFilter !== 'all'
+                  ? 'جرّب تغيير كلمة البحث أو إزالة الفلاتر لعرض جميع الدروس.'
+                  : 'سيتم عرض الدروس هنا فور إضافتها من قِبل الشيخ.'
+              }
+              action={
+                (searchQuery || statusFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('')
+                      setStatusFilter('all')
+                    }}
+                    className="px-5 py-2.5 min-h-[44px] rounded-xl bg-[#145B36] text-white text-sm font-bold hover:bg-[#1D7548] cursor-pointer"
+                  >
+                    إزالة الفلاتر
+                  </button>
+                )
+              }
+            />
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {chapterLessons.map((lesson, idx) => {
+              {baseLessonPool.map((lesson) => {
                 const thumbUrl =
                   lesson.thumbnail_url || getYouTubeThumbnailUrl(lesson.video_url)
-                const sub = latestSubmissionByLesson.get(lesson.id)
-                const statusMeta = sub ? STATUS_META[sub.status] : null
+                const unlocked = checkUnlocked(lesson)
                 const progressRow = lessonProgressMap[lesson.id]
-                const unlocked = isLessonUnlocked(idx)
+                const progressMeta = getLessonProgressMeta(progressRow, unlocked)
+                const typeInfo = getLessonTypeInfo(lesson)
 
                 return (
-                  <button
+                  <article
                     key={lesson.id}
-                    type="button"
-                    disabled={!unlocked}
-                    onClick={() => {
-                      if (unlocked) setSelectedLessonId(lesson.id)
-                    }}
-                    className={`group bg-white rounded-3xl border shadow-xs overflow-hidden text-right flex flex-col transition-all ${
+                    className={`group bg-white rounded-3xl border shadow-2xs overflow-hidden flex flex-col justify-between transition-all ${
                       unlocked
-                        ? 'border-slate-200/90 hover:border-[#0F5132] hover:shadow-md cursor-pointer'
-                        : 'border-slate-200 opacity-65 cursor-not-allowed'
+                        ? 'border-[#E5E2D9] hover:border-[#145B36] hover:shadow-md'
+                        : 'border-[#E5E2D9] opacity-75'
                     }`}
                   >
-                    {/* Square/Card Thumbnail */}
-                    <div className="relative aspect-square sm:aspect-[4/3] w-full bg-gradient-to-bl from-[#0F5132] to-[#145A32] overflow-hidden">
+                    <button
+                      type="button"
+                      disabled={!unlocked}
+                      onClick={() => handleOpenLesson(lesson)}
+                      className={`text-right flex-1 flex flex-col w-full ${
+                        unlocked ? 'cursor-pointer' : 'cursor-not-allowed'
+                      }`}
+                    >
+                      {/* Thumbnail — displayed completely without cropping on all phones */}
                       {thumbUrl ? (
-                        <img
-                          src={thumbUrl}
-                          alt={lesson.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
+                        <div className="w-full bg-[#F8F7F3] border-b border-[#EFECE4] flex items-center justify-center overflow-hidden">
+                          <img
+                            src={thumbUrl}
+                            alt={`صورة درس ${lesson.title}`}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-auto max-h-[380px] sm:h-52 sm:max-h-none object-contain mx-auto block"
+                          />
+                        </div>
                       ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center">
-                          <div className="w-16 h-16 rounded-2xl bg-white/10 border border-[#D4AF37]/40 flex items-center justify-center mb-3">
-                            <BookOpen className="w-8 h-8 text-[#FDE68A]" />
+                        <div className="h-40 sm:h-52 w-full bg-gradient-to-bl from-[#0F5132] to-[#1D7548] overflow-hidden flex flex-col items-center justify-center p-5 text-center">
+                          <div className="w-14 h-14 rounded-2xl bg-white/10 border border-[#C6A334]/50 flex items-center justify-center mb-2">
+                            <BookOpen className="w-7 h-7 text-[#FDE68A]" />
                           </div>
                           <span className="font-quran text-xl text-[#FDE68A]">
                             الدرس {lesson.order_index || lesson.level_order}
@@ -499,87 +666,117 @@ export function LessonView({
                         </div>
                       )}
 
-                      {/* Overlay Play / Lock / Level Badge */}
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-transparent" />
-                      <span className="absolute top-3 right-3 px-2.5 py-1 rounded-xl bg-[#0F5132]/90 text-[#FDE68A] text-xs font-extrabold border border-[#D4AF37]/40">
-                        الدرس {lesson.order_index || lesson.level_order}
-                      </span>
-
-                      {!unlocked ? (
-                        <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-900/80 text-white border border-white/20">
-                          <Lock className="w-3 h-3 text-[#D4AF37]" />
-                          مغلق
-                        </span>
-                      ) : statusMeta ? (
-                        <span
-                          className={`absolute top-3 left-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border shadow-xs ${statusMeta.badgeClass}`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotColor}`} />
-                          {statusMeta.label}
-                        </span>
-                      ) : progressRow?.completed ? (
-                        <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-[#0F5132] border border-emerald-200">
-                          <CheckCircle2 className="w-3 h-3" />
-                          مكتمل ٧٠٪+
-                        </span>
-                      ) : (
-                        !lesson.has_assignment && (
-                          <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full text-[11px] font-bold bg-white/90 text-slate-700 border border-slate-200">
-                            شرح ومطالعة
+                      {/* Content */}
+                      <div className="p-4 sm:p-5 space-y-3 flex-1 w-full">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-[#145B36] text-xs font-extrabold border border-emerald-200">
+                            الدرس {lesson.order_index || lesson.level_order}
                           </span>
-                        )
-                      )}
+                          <StatusBadge
+                            label={progressMeta.label}
+                            badgeClass={progressMeta.badgeClass}
+                            dotColor={progressMeta.dotColor}
+                            icon={
+                              !unlocked ? (
+                                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                              ) : undefined
+                            }
+                          />
+                        </div>
 
-                      <div className="absolute bottom-3 left-3 w-10 h-10 rounded-full bg-white/90 text-[#0F5132] flex items-center justify-center shadow group-hover:scale-110 transition-transform">
-                        {unlocked ? (
-                          <PlayCircle className="w-6 h-6" />
-                        ) : (
-                          <Lock className="w-5 h-5 text-slate-500" />
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="p-4 sm:p-5 space-y-1.5 flex-1 flex flex-col justify-between">
-                      <div>
-                        <h3 className="font-bold text-sm sm:text-base text-[#1E293B] group-hover:text-[#0F5132] line-clamp-2 leading-snug">
+                        <h3 className="font-bold text-base sm:text-lg text-[#202B24] group-hover:text-[#145B36] line-clamp-2 leading-snug">
                           {lesson.title}
                         </h3>
+
                         {lesson.description && (
-                          <p className="text-xs text-slate-500 line-clamp-2 mt-1.5 leading-relaxed">
+                          <p className="text-sm text-[#526058] line-clamp-2 leading-relaxed">
                             {lesson.description}
                           </p>
                         )}
-                      </div>
 
-                      <div className="pt-3 mt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
-                        {unlocked ? (
-                          <span className="text-[#0F5132]">
-                            {lesson.has_assignment
-                              ? 'افتح الدرس والتسجيل'
-                              : 'افتح الدرس'}
+                        {/* Lesson type & metadata chips */}
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F8F7F3] border border-[#E5E2D9] text-xs font-semibold text-[#526058]">
+                            {typeInfo.kind === 'audio' ? (
+                              <Headphones className="w-3.5 h-3.5 text-[#145B36]" />
+                            ) : (
+                              <Film className="w-3.5 h-3.5 text-[#145B36]" />
+                            )}
+                            {typeInfo.label}
                           </span>
-                        ) : (
-                          <span className="text-slate-400">
-                            أكمل الدرس السابق (٧٠٪) للفتح
-                          </span>
-                        )}
-                        {(sub?.status === 'approved' || progressRow?.completed) && (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+
+                          {getVisibleAttachments(lesson).length > 0 && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F8F7F3] border border-[#E5E2D9] text-xs font-semibold text-[#526058]">
+                              <Paperclip className="w-3.5 h-3.5 text-[#C6A334]" />
+                              {getVisibleAttachments(lesson).length} مرفقات
+                            </span>
+                          )}
+
+                          {assignmentItems.some((a) =>
+                            getRequiredLessonIds(a).includes(lesson.id)
+                          ) && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-[#C6A334]/50 text-xs font-bold text-[#8B6914]">
+                              <Mic className="w-3.5 h-3.5" />
+                              مطلوب لفتح واجب
+                            </span>
+                          )}
+                        </div>
+
+                        {currentUser && unlocked && (
+                          <div className="space-y-1.5 pt-1">
+                            <div className="flex items-center justify-between text-xs font-bold text-[#526058]">
+                              <span>نسبة المشاهدة</span>
+                              <span className="font-mono text-[#145B36]">
+                                {progressMeta.percent}%
+                              </span>
+                            </div>
+                            <ProgressBar
+                              value={progressMeta.percent}
+                              label={`نسبة مشاهدة درس ${lesson.title}`}
+                              size="sm"
+                            />
+                          </div>
                         )}
                       </div>
+                    </button>
+
+                    {/* Clear Primary Action */}
+                    <div className="px-5 pb-4 pt-3 border-t border-[#EFECE4]">
+                      <button
+                        type="button"
+                        disabled={!unlocked}
+                        onClick={() => handleOpenLesson(lesson)}
+                        className={`w-full py-2.5 min-h-[44px] rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors ${
+                          unlocked
+                            ? 'bg-[#145B36] text-white hover:bg-[#1D7548] cursor-pointer'
+                            : 'bg-slate-100 text-slate-600 cursor-not-allowed'
+                        }`}
+                      >
+                        {unlocked ? (
+                          <>
+                            <PlayCircle className="w-4 h-4 text-[#FDE68A]" />
+                            <span>{progressMeta.ctaLabel}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Lock className="w-4 h-4" />
+                            <span>{progressMeta.ctaLabel}</span>
+                          </>
+                        )}
+                      </button>
                     </div>
-                  </button>
+                  </article>
                 )
               })}
             </div>
           )}
-        </div>
+        </>
       )}
 
-      {/* LEVEL 3: FULL LESSON DETAIL VIEW */}
+      {/* LEVEL 3: PURE LEARNING LESSON DETAIL VIEW */}
       {activeLesson && (
         <div className="space-y-6">
-          <div className="flex items-center justify-between flex-wrap gap-3 bg-white rounded-2xl border border-slate-200 px-4 py-3">
+          <div className="flex items-center justify-between flex-wrap gap-3 bg-white rounded-2xl border border-[#E5E2D9] px-4 py-3">
             <button
               type="button"
               onClick={() => {
@@ -588,30 +785,51 @@ export function LessonView({
                   setSelectedChapterId(activeLesson.chapter_id)
                 }
               }}
-              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[42px] rounded-xl bg-[#FAF8F5] border border-slate-200 text-slate-700 hover:border-[#0F5132] hover:text-[#0F5132] text-xs font-bold transition-colors"
+              className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] rounded-xl bg-[#F8F7F3] border border-[#DFDBD0] text-[#202B24] hover:border-[#145B36] hover:text-[#145B36] text-sm font-bold transition-colors cursor-pointer"
             >
               <ArrowRight className="w-4 h-4" />
               العودة لدروس {activeChapter ? `باب ${activeChapter.title}` : 'الباب'}
             </button>
 
-            <span className="text-xs font-bold text-slate-500">
-              المستوى {activeLesson.level_order}
+            <span className="text-sm font-bold text-[#526058]">
+              الدرس {activeLesson.order_index || activeLesson.level_order}
             </span>
           </div>
 
-          {/* 1. Video / Audio Dual Player Card */}
-          <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-5 sm:p-6 space-y-5">
-            <div className="flex items-start justify-between flex-wrap gap-3">
-              <div className="space-y-2">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-[#0F5132] text-xs font-bold border border-emerald-200">
-                  <Sparkles className="w-3.5 h-3.5 text-[#C59B27]" />
-                  الدرس {activeLesson.order_index || activeLesson.level_order}
+          <article className="bg-white rounded-3xl border border-[#E5E2D9] shadow-2xs p-5 sm:p-7 space-y-6">
+            <div className="flex items-start justify-between flex-wrap gap-4">
+              <div className="space-y-2.5 max-w-3xl">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-[#145B36] text-xs sm:text-sm font-bold border border-emerald-200">
+                    <Sparkles className="w-3.5 h-3.5 text-[#C6A334]" />
+                    الدرس {activeLesson.order_index || activeLesson.level_order}
+                  </span>
+                  <StatusBadge
+                    label={
+                      getLessonProgressMeta(
+                        lessonProgressMap[activeLesson.id],
+                        true
+                      ).label
+                    }
+                    badgeClass={
+                      getLessonProgressMeta(
+                        lessonProgressMap[activeLesson.id],
+                        true
+                      ).badgeClass
+                    }
+                    dotColor={
+                      getLessonProgressMeta(
+                        lessonProgressMap[activeLesson.id],
+                        true
+                      ).dotColor
+                    }
+                  />
                 </div>
-                <h1 className="text-xl sm:text-2xl font-extrabold text-[#1E293B] leading-snug">
+                <h1 className="text-2xl sm:text-3xl font-extrabold text-[#202B24] leading-snug">
                   {activeLesson.title}
                 </h1>
                 {activeLesson.description && (
-                  <p className="text-sm text-slate-600 leading-relaxed">
+                  <p className="text-base text-[#526058] leading-relaxed">
                     {activeLesson.description}
                   </p>
                 )}
@@ -620,8 +838,8 @@ export function LessonView({
               {nextLessonInChapter && isNextLessonUnlocked && (
                 <button
                   type="button"
-                  onClick={() => setSelectedLessonId(nextLessonInChapter.id)}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#0F5132] text-white font-bold text-xs sm:text-sm hover:bg-[#145A32] transition-colors shadow-xs shrink-0"
+                  onClick={() => handleOpenLesson(nextLessonInChapter)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[46px] rounded-xl bg-[#145B36] text-white font-bold text-sm hover:bg-[#1D7548] transition-colors shadow-xs shrink-0 cursor-pointer"
                 >
                   <span>الدرس التالي</span>
                   <ArrowLeft className="w-4 h-4 text-[#FDE68A]" />
@@ -648,173 +866,177 @@ export function LessonView({
               }}
             />
 
-            {/* 2. Summary & Attachments DIRECTLY underneath the Video / Audio */}
+            {/* Tajweed Rules Summary */}
             {activeLesson.tajweed_rules_summary && (
-              <div className="pt-4 border-t border-slate-100 space-y-3">
+              <section className="pt-5 border-t border-[#EFECE4] space-y-3">
                 <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#C59B27]" />
-                  <h3 className="font-bold text-base text-[#0F5132]">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#C6A334]" />
+                  <h2 className="font-bold text-lg text-[#145B36]">
                     ملخص أحكام التجويد في هذا الدرس
-                  </h3>
+                  </h2>
                 </div>
-                <div className="text-sm text-slate-700 leading-loose whitespace-pre-line bg-[#FAF8F5] rounded-2xl p-4 border border-slate-200/70">
+                <div className="text-base text-[#202B24] leading-loose whitespace-pre-line bg-[#F8F7F3] rounded-2xl p-5 border border-[#E5E2D9]">
                   {activeLesson.tajweed_rules_summary}
                 </div>
-              </div>
+              </section>
             )}
 
-            {activeLesson.attachments && activeLesson.attachments.length > 0 && (
-              <div className="pt-4 border-t border-slate-100 space-y-3">
-                <div className="flex items-center gap-2 text-sm font-bold text-[#0F5132]">
-                  <Paperclip className="w-4 h-4 text-[#C59B27]" />
-                  <span>
-                    ملحقات ومصادر الدرس ({activeLesson.attachments.length})
-                  </span>
+            {/* Learning Resources / Attachments */}
+            {getVisibleAttachments(activeLesson).length > 0 && (
+              <section className="pt-5 border-t border-[#EFECE4] space-y-3">
+                <div className="flex items-center gap-2 text-base font-bold text-[#145B36]">
+                  <Paperclip className="w-5 h-5 text-[#C6A334]" />
+                  <h2>
+                    مصادر وملحقات الدرس ({getVisibleAttachments(activeLesson).length})
+                  </h2>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {activeLesson.attachments.map((att) => {
-                    const isSafeHttpUrl =
-                      /^https?:\/\//i.test(att.url.trim())
+                  {getVisibleAttachments(activeLesson).map((att) => {
+                    const isSafeHttpUrl = /^https?:\/\//i.test(att.url.trim())
                     return (
-                    <a
-                      key={att.id}
-                      href={isSafeHttpUrl ? att.url.trim() : '#'}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#FAF8F5] border border-slate-200 hover:border-[#0F5132] transition-colors group"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        {att.type === 'pdf' ? (
-                          <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
-                            <FileText className="w-5 h-5" />
+                      <a
+                        key={att.id}
+                        href={isSafeHttpUrl ? att.url.trim() : '#'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center justify-between gap-3 p-4 min-h-[68px] rounded-2xl bg-[#F8F7F3] border border-[#E5E2D9] hover:border-[#145B36] transition-colors group"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {att.type === 'pdf' ? (
+                            <div className="w-11 h-11 rounded-xl bg-rose-50 text-[#C62828] flex items-center justify-center shrink-0">
+                              <FileText className="w-5 h-5" />
+                            </div>
+                          ) : att.type === 'image' ? (
+                            <img
+                              src={att.url}
+                              alt={att.title}
+                              loading="lazy"
+                              className="w-14 h-14 rounded-xl object-contain bg-white p-0.5 border border-[#E5E2D9] shrink-0"
+                            />
+                          ) : (
+                            <div className="w-11 h-11 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center shrink-0">
+                              <ExternalLink className="w-5 h-5" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="font-bold text-sm sm:text-base text-[#202B24] truncate group-hover:text-[#145B36]">
+                              {att.title}
+                            </p>
+                            <p className="text-xs sm:text-sm text-[#526058]">
+                              {att.type === 'pdf'
+                                ? 'ملف PDF — اضغط للفتح والتحميل'
+                                : att.type === 'image'
+                                  ? 'صورة توضيحية — اضغط للمعاينة'
+                                  : 'رابط إضافي — اضغط للفتح'}
+                            </p>
                           </div>
-                        ) : att.type === 'image' ? (
-                          <img
-                            src={att.url}
-                            alt={att.title}
-                            className="w-10 h-10 rounded-xl object-cover border border-slate-200 shrink-0"
-                          />
-                        ) : (
-                          <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
-                            <ExternalLink className="w-5 h-5" />
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <p className="font-bold text-xs sm:text-sm text-[#1E293B] truncate group-hover:text-[#0F5132]">
-                            {att.title}
-                          </p>
-                          <p className="text-[11px] text-slate-500">
-                            {att.type === 'pdf'
-                              ? 'ملف PDF — اضغط للفتح والتحميل'
-                              : att.type === 'image'
-                                ? 'صورة توضيحية — اضغط للمعاينة'
-                                : 'رابط إضافي — اضغط للفتح'}
-                          </p>
                         </div>
-                      </div>
-                      <ExternalLink className="w-4 h-4 text-slate-400 group-hover:text-[#0F5132] shrink-0" />
-                    </a>
+                        <ExternalLink className="w-4 h-4 text-[#526058] group-hover:text-[#145B36] shrink-0" />
+                      </a>
                     )
                   })}
                 </div>
-              </div>
+              </section>
             )}
-          </div>
+          </article>
 
-          {/* 3. Assignment Box (Quran Verses + Voice Recorder) — COMPLETELY HIDDEN when has_assignment = false */}
-          {activeLesson.has_assignment && (
-            <div className="bg-white rounded-3xl border-2 border-[#C59B27]/45 shadow-sm p-5 sm:p-8 space-y-5">
-              {activeLesson.quran_text && (
-                <>
-                  <div className="flex items-center justify-between flex-wrap gap-3 border-b border-slate-100 pb-4">
-                    <div>
-                      <h3 className="font-bold text-lg text-[#0F5132]">
-                        مقطع التلاوة المطلوب للواجب
-                      </h3>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        اقرأ الآيات الكريمة التالية مراعياً أحكام الدرس
-                      </p>
-                    </div>
+          {/* Assignments unlocked by listening to this lesson */}
+          {(() => {
+            const linkedAssignments = assignmentItems.filter((a) =>
+              getRequiredLessonIds(a).includes(activeLesson.id)
+            )
+            if (linkedAssignments.length === 0) return null
 
-                    <button
-                      type="button"
-                      onClick={() => setColorCodedTajweed((v) => !v)}
-                      className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold border transition-colors ${
-                        colorCodedTajweed
-                          ? 'bg-emerald-50 text-[#0F5132] border-emerald-300'
-                          : 'bg-slate-50 text-slate-600 border-slate-200'
-                      }`}
-                    >
-                      <Palette className="w-4 h-4 text-[#C59B27]" />
-                      {colorCodedTajweed
-                        ? 'إخفاء ألوان التجويد'
-                        : 'إظهار ألوان التجويد'}
-                    </button>
-                  </div>
+            return (
+              <section
+                aria-label="الواجبات المرتبطة بهذا الدرس"
+                className="bg-amber-50/60 rounded-3xl border-2 border-[#C6A334]/55 p-5 sm:p-6 space-y-4"
+              >
+                <div className="space-y-1">
+                  <span className="inline-flex items-center gap-1.5 text-sm font-extrabold text-[#145B36]">
+                    <Mic className="w-4 h-4 text-[#C6A334]" />
+                    الواجبات المرتبطة بسماع هذا الدرس ({linkedAssignments.length})
+                  </span>
+                  <p className="text-xs sm:text-sm text-[#526058]">
+                    يُفتح كل واجب في خانة «الواجبات» تلقائياً بعد إتمام سماع جميع الدروس المرتبطة به بنسبة ٧٠٪+.
+                  </p>
+                </div>
 
-                  {colorCodedTajweed && (
-                    <div className="flex flex-wrap items-center gap-3 text-[11px] bg-[#FAF8F5] px-4 py-2.5 rounded-xl border border-slate-200/70">
-                      <span className="font-bold text-slate-600">
-                        دليل الألوان:
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
-                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
-                        غنة مشددة (نّ / مّ)
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 text-amber-700 font-semibold">
-                        <span className="w-2.5 h-2.5 rounded-full bg-amber-600" />
-                        حروف المد
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 text-sky-700 font-semibold">
-                        <span className="w-2.5 h-2.5 rounded-full bg-sky-600" />
-                        قلقلة (قطب جد)
-                      </span>
-                    </div>
-                  )}
+                <div className="space-y-3">
+                  {linkedAssignments.map((ass) => {
+                    const prereq = getAssignmentPrerequisiteStatus(
+                      ass,
+                      lessons,
+                      lessonProgressMap,
+                      isStaff
+                    )
+                    const sub = latestSubmissionByLesson.get(ass.id)
+                    const aMeta = getAssignmentStatusMeta(
+                      sub,
+                      prereq.isUnlocked,
+                      prereq.missingLessons.length
+                    )
 
-                  <div className="bg-[#FAF8F5] rounded-2xl border border-[#C59B27]/25 p-5 sm:p-8 font-quran text-2xl sm:text-3xl leading-[2.5] text-[#1E293B] text-justify">
-                    {renderTajweedQuranText(
-                      activeLesson.quran_text,
-                      colorCodedTajweed
-                    )}
-                  </div>
-                </>
-              )}
+                    return (
+                      <div
+                        key={ass.id}
+                        className="bg-white rounded-2xl border border-[#E5E2D9] p-4 flex flex-col md:flex-row md:items-center justify-between gap-3"
+                      >
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-sm sm:text-base text-[#202B24]">
+                              {ass.title}
+                            </span>
+                            <StatusBadge
+                              label={aMeta.label}
+                              badgeClass={aMeta.badgeClass}
+                              dotColor={aMeta.dotColor}
+                              icon={
+                                !prereq.isUnlocked ? (
+                                  <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                                ) : undefined
+                              }
+                            />
+                          </div>
+                          {!prereq.isUnlocked && prereq.missingLessons.length > 0 && (
+                            <p className="text-xs text-[#526058]">
+                              متبقٍ للسماع:{' '}
+                              {prereq.missingLessons.map((m) => m.title).join('، ')}
+                            </p>
+                          )}
+                        </div>
 
-              <div className="pt-2 space-y-3">
-                <h4 className="font-bold text-base text-[#1E293B]">
-                  سجّل تلاوتك وأرسلها للتصحيح
-                </h4>
-
-                {currentUser ? (
-                  <VoiceRecorder
-                    onSubmit={handleUploadRecitation}
-                    submitLabel="إرسال الواجب"
-                  />
-                ) : (
-                  <div className="rounded-2xl bg-[#FAF8F5] border border-[#C59B27]/40 p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
-                    <div className="space-y-1 text-center sm:text-right">
-                      <p className="font-bold text-sm text-[#1E293B]">
-                        سجّل دخولك لتتمكن من إرسال تلاوتك للشيخ
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        التسجيل مجاني ويتم برقم الموبايل فقط في ثوانٍ معدودة
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onOpenAuth('register')}
-                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-[#0F5132] text-white font-bold text-sm hover:bg-[#145A32] transition-colors shrink-0"
-                    >
-                      <LogIn className="w-4 h-4" />
-                      تسجيل الدخول / إنشاء حساب
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
+                        <div className="flex flex-wrap gap-2 shrink-0">
+                          {sub &&
+                            (sub.status === 'approved' ||
+                              sub.status === 'needs_revision') && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenCorrectionForLesson(sub.id)}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[42px] rounded-xl bg-white border border-[#145B36] text-[#145B36] text-xs sm:text-sm font-bold hover:bg-emerald-50 cursor-pointer"
+                              >
+                                <ClipboardCheck className="w-4 h-4" />
+                                عرض التصحيح
+                              </button>
+                            )}
+                          <button
+                            type="button"
+                            onClick={() => onOpenAssignmentForLesson(ass.id)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[42px] rounded-xl bg-[#145B36] text-white text-xs sm:text-sm font-bold hover:bg-[#1D7548] cursor-pointer"
+                          >
+                            <Mic className="w-4 h-4 text-[#FDE68A]" />
+                            {prereq.isUnlocked ? 'فتح الواجب' : 'عرض الواجب'}
+                            <ArrowLeft className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </section>
+            )
+          })()}
         </div>
       )}
     </div>

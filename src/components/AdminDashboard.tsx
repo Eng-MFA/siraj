@@ -16,6 +16,7 @@ import {
   Layers,
   Loader2,
   Megaphone,
+  Mic,
   Search,
   Shield,
   Sparkles,
@@ -40,6 +41,8 @@ import type {
 import {
   formatArabicDate,
   formatDuration,
+  isAssignmentItem,
+  isEducationalLesson,
   ROLE_META,
   STATUS_META,
 } from '../utils/formatters'
@@ -48,6 +51,7 @@ import { AnnouncementsManager } from './AnnouncementsManager'
 import { CurriculumManager } from './CurriculumManager'
 import { PlatformAlertsManager } from './PlatformAlertsManager'
 import { useToast } from './ToastProvider'
+import { ConfirmDialog } from './ui/ConfirmDialog'
 
 interface AdminDashboardProps {
   currentUser: Profile
@@ -58,6 +62,8 @@ interface AdminDashboardProps {
     | 'users'
     | 'chapters'
     | 'lessons'
+    | 'assignments'
+    | 'data'
     | 'announcements'
     | 'platform_alerts'
   onChaptersUpdated: () => Promise<void>
@@ -89,6 +95,7 @@ export function AdminDashboard({
     | 'users'
     | 'chapters'
     | 'lessons'
+    | 'assignments'
     | 'data'
     | 'announcements'
     | 'platform_alerts'
@@ -133,6 +140,7 @@ export function AdminDashboard({
   const [isLoadingData, setIsLoadingData] = useState(false)
   const [dataSearch, setDataSearch] = useState('')
   const [deletingSubId, setDeletingSubId] = useState<string | null>(null)
+  const [deleteTargetSub, setDeleteTargetSub] = useState<Submission | null>(null)
   const [isCleaningOldAudio, setIsCleaningOldAudio] = useState(false)
 
   const cleanupTriggeredRef = useRef(false)
@@ -542,7 +550,20 @@ export function AdminDashboard({
           }`}
         >
           <BookOpen className="w-4 h-4" />
-          إدارة الدروس ({lessons.length})
+          إدارة الدروس ({lessons.filter(isEducationalLesson).length})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('assignments')}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-xs sm:text-sm font-bold transition-colors ${
+            tab === 'assignments'
+              ? 'bg-[#0F5132] text-white'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Mic className="w-4 h-4 text-[#C6A334]" />
+          إدارة الواجبات ({lessons.filter(isAssignmentItem).length})
         </button>
 
         <button
@@ -901,124 +922,225 @@ export function AdminDashboard({
                 لا يوجد أعضاء في قسم «{ROLE_META[userRoleTab].label}» حالياً.
               </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-right border-collapse min-w-[740px]">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-xs text-slate-500">
-                      <th className="py-3 px-3 font-bold">الاسم</th>
-                      <th className="py-3 px-3 font-bold">رقم الموبايل</th>
-                      {userRoleTab === 'student' && (
-                        <th className="py-3 px-3 font-bold">النقاط</th>
-                      )}
-                      <th className="py-3 px-3 font-bold">الصلاحية</th>
-                      {(userRoleTab === 'student' ||
-                        userRoleTab === 'supervisor') && (
-                        <th className="py-3 px-3 font-bold">الشيخ المرتبط</th>
-                      )}
-                      <th className="py-3 px-3 font-bold">كلمة السر</th>
-                      <th className="py-3 px-3 font-bold">الحالة</th>
-                      <th className="py-3 px-3 font-bold">حذف</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-sm">
-                    {filteredUsers.map((u) => (
-                      <tr key={u.id} className="hover:bg-[#FAF8F5]/70">
-                        <td className="py-3 px-3 font-bold text-[#1E293B]">
-                          {u.full_name}
-                        </td>
-                        <td className="py-3 px-3 font-mono text-xs text-slate-600">
-                          <span dir="ltr">{u.phone}</span>
-                        </td>
+              <>
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-right border-collapse min-w-[740px]">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-xs text-slate-500">
+                        <th className="py-3 px-3 font-bold">الاسم</th>
+                        <th className="py-3 px-3 font-bold">رقم الموبايل</th>
                         {userRoleTab === 'student' && (
-                          <td className="py-3 px-3 font-bold text-[#0F5132]">
-                            {u.points}
-                          </td>
+                          <th className="py-3 px-3 font-bold">النقاط</th>
                         )}
-                        <td className="py-3 px-3">
-                          <select
-                            value={u.role}
-                            disabled={u.id === currentUser.id}
-                            onChange={(e) =>
-                              void handleRoleChange(u.id, e.target.value as UserRole)
-                            }
-                            className="px-2.5 py-1.5 min-h-[38px] rounded-xl border border-slate-300 bg-white text-xs font-bold disabled:opacity-60"
-                          >
-                            <option value="student">طالب</option>
-                            <option value="supervisor">مشرف حلقة</option>
-                            <option value="teacher">شيخ / محاضر</option>
-                            <option value="admin">مدير المنصة</option>
-                          </select>
-                        </td>
+                        <th className="py-3 px-3 font-bold">الصلاحية</th>
                         {(userRoleTab === 'student' ||
                           userRoleTab === 'supervisor') && (
+                          <th className="py-3 px-3 font-bold">الشيخ المرتبط</th>
+                        )}
+                        <th className="py-3 px-3 font-bold">كلمة السر</th>
+                        <th className="py-3 px-3 font-bold">الحالة</th>
+                        <th className="py-3 px-3 font-bold">حذف</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {filteredUsers.map((u) => (
+                        <tr key={u.id} className="hover:bg-[#FAF8F5]/70">
+                          <td className="py-3 px-3 font-bold text-[#1E293B]">
+                            {u.full_name}
+                          </td>
+                          <td className="py-3 px-3 font-mono text-xs text-slate-600">
+                            <span dir="ltr">{u.phone}</span>
+                          </td>
+                          {userRoleTab === 'student' && (
+                            <td className="py-3 px-3 font-bold text-[#0F5132]">
+                              {u.points}
+                            </td>
+                          )}
                           <td className="py-3 px-3">
                             <select
-                              value={u.assigned_teacher_id ?? ''}
+                              value={u.role}
+                              disabled={u.id === currentUser.id}
+                              aria-label={`صلاحية ${u.full_name}`}
                               onChange={(e) =>
-                                void handleAssignTeacher(u.id, e.target.value)
+                                void handleRoleChange(u.id, e.target.value as UserRole)
                               }
-                              className="px-2.5 py-1.5 min-h-[38px] rounded-xl border border-slate-300 bg-white text-xs max-w-[170px]"
+                              className="px-2.5 py-1.5 min-h-[40px] rounded-xl border border-slate-300 bg-white text-xs font-bold disabled:opacity-60"
                             >
-                              <option value="">عام</option>
-                              {teachers.map((t) => (
-                                <option key={t.id} value={t.id}>
-                                  {t.full_name}
-                                </option>
-                              ))}
+                              <option value="student">طالب</option>
+                              <option value="supervisor">مشرف حلقة</option>
+                              <option value="teacher">شيخ / محاضر</option>
+                              <option value="admin">مدير المنصة</option>
                             </select>
                           </td>
+                          {(userRoleTab === 'student' ||
+                            userRoleTab === 'supervisor') && (
+                            <td className="py-3 px-3">
+                              <select
+                                value={u.assigned_teacher_id ?? ''}
+                                aria-label={`الشيخ المرتبط لـ ${u.full_name}`}
+                                onChange={(e) =>
+                                  void handleAssignTeacher(u.id, e.target.value)
+                                }
+                                className="px-2.5 py-1.5 min-h-[40px] rounded-xl border border-slate-300 bg-white text-xs max-w-[170px]"
+                              >
+                                <option value="">عام</option>
+                                {teachers.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.full_name}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                          )}
+                          <td className="py-3 px-3">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setResetTargetUser(u)
+                                setNewPasswordInput('')
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[38px] rounded-xl bg-amber-50 border border-amber-200 text-amber-900 hover:bg-amber-100 text-xs font-bold cursor-pointer"
+                            >
+                              <KeyRound className="w-3.5 h-3.5" />
+                              تغيير
+                            </button>
+                          </td>
+                          <td className="py-3 px-3">
+                            <button
+                              type="button"
+                              disabled={u.id === currentUser.id}
+                              onClick={() => void handleToggleActive(u)}
+                              className={`px-3 py-1.5 min-h-[38px] rounded-xl text-xs font-bold border transition-colors disabled:opacity-50 cursor-pointer ${
+                                u.is_active
+                                  ? 'bg-emerald-50 text-[#0F5132] border-emerald-200 hover:bg-emerald-100'
+                                  : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                              }`}
+                            >
+                              {u.is_active ? 'نشط (إيقاف)' : 'موقوف (تفعيل)'}
+                            </button>
+                          </td>
+                          <td className="py-3 px-3">
+                            <button
+                              type="button"
+                              disabled={u.id === currentUser.id}
+                              onClick={() => setDeleteTargetUser(u)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[38px] rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-bold disabled:opacity-40 cursor-pointer"
+                              title="حذف الحساب نهائياً"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              حذف
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Cards for Users */}
+                <div className="md:hidden space-y-3">
+                  {filteredUsers.map((u) => (
+                    <article
+                      key={u.id}
+                      className="rounded-2xl border border-[#E5E2D9] bg-[#F8F7F3]/70 p-4 space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h3 className="font-bold text-base text-[#202B24]">
+                            {u.full_name}
+                          </h3>
+                          <p dir="ltr" className="text-xs font-mono text-[#526058] text-right">
+                            {u.phone}
+                          </p>
+                        </div>
+                        {userRoleTab === 'student' && (
+                          <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[#145B36] text-xs font-bold">
+                            {u.points} نقطة
+                          </span>
                         )}
-                        <td className="py-3 px-3">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setResetTargetUser(u)
-                              setNewPasswordInput('')
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] rounded-xl bg-amber-50 border border-amber-200 text-amber-900 hover:bg-amber-100 text-xs font-bold"
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2">
+                        <select
+                          value={u.role}
+                          disabled={u.id === currentUser.id}
+                          aria-label={`صلاحية ${u.full_name}`}
+                          onChange={(e) =>
+                            void handleRoleChange(u.id, e.target.value as UserRole)
+                          }
+                          className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 bg-white text-sm font-bold disabled:opacity-60"
+                        >
+                          <option value="student">طالب</option>
+                          <option value="supervisor">مشرف حلقة</option>
+                          <option value="teacher">شيخ / محاضر</option>
+                          <option value="admin">مدير المنصة</option>
+                        </select>
+
+                        {(userRoleTab === 'student' ||
+                          userRoleTab === 'supervisor') && (
+                          <select
+                            value={u.assigned_teacher_id ?? ''}
+                            aria-label={`الشيخ المرتبط لـ ${u.full_name}`}
+                            onChange={(e) =>
+                              void handleAssignTeacher(u.id, e.target.value)
+                            }
+                            className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 bg-white text-sm"
                           >
-                            <KeyRound className="w-3.5 h-3.5" />
-                            تغيير
-                          </button>
-                        </td>
-                        <td className="py-3 px-3">
-                          <button
-                            type="button"
-                            disabled={u.id === currentUser.id}
-                            onClick={() => void handleToggleActive(u)}
-                            className={`px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-bold border transition-colors disabled:opacity-50 ${
-                              u.is_active
-                                ? 'bg-emerald-50 text-[#0F5132] border-emerald-200 hover:bg-emerald-100'
-                                : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
-                            }`}
-                          >
-                            {u.is_active ? 'نشط (إيقاف)' : 'موقوف (تفعيل)'}
-                          </button>
-                        </td>
-                        <td className="py-3 px-3">
-                          <button
-                            type="button"
-                            disabled={u.id === currentUser.id}
-                            onClick={() => setDeleteTargetUser(u)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-bold disabled:opacity-40"
-                            title="حذف الحساب نهائياً"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            حذف
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                            <option value="">بدون شيخ محدد (عام)</option>
+                            {teachers.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                الشيخ: {t.full_name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResetTargetUser(u)
+                            setNewPasswordInput('')
+                          }}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[42px] rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs font-bold"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          تغيير كلمة السر
+                        </button>
+                        <button
+                          type="button"
+                          disabled={u.id === currentUser.id}
+                          onClick={() => void handleToggleActive(u)}
+                          className={`flex-1 px-3 py-2 min-h-[42px] rounded-xl text-xs font-bold border disabled:opacity-50 ${
+                            u.is_active
+                              ? 'bg-emerald-50 text-[#145B36] border-emerald-200'
+                              : 'bg-rose-50 text-rose-700 border-rose-200'
+                          }`}
+                        >
+                          {u.is_active ? 'نشط (إيقاف)' : 'موقوف (تفعيل)'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={u.id === currentUser.id}
+                          onClick={() => setDeleteTargetUser(u)}
+                          className="inline-flex items-center justify-center gap-1 px-3 py-2 min-h-[42px] rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold disabled:opacity-40"
+                          aria-label={`حذف حساب ${u.full_name}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </>
             )}
           </div>
         </div>
       )}
 
-      {/* 3 & 4. Chapters & Lessons Manager (Shared with Sheikh) */}
-      {(tab === 'chapters' || tab === 'lessons') && (
+      {/* 3, 4 & 4B. Chapters, Lessons & Assignments Manager (Shared with Sheikh) */}
+      {(tab === 'chapters' || tab === 'lessons' || tab === 'assignments') && (
         <CurriculumManager
           key={tab}
           chapters={chapters}
@@ -1081,68 +1203,110 @@ export function AdminDashboard({
               لا توجد تسجيلات مطابقة.
             </p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-right border-collapse min-w-[740px]">
-                <thead>
-                  <tr className="border-b border-slate-200 text-xs text-slate-500">
-                    <th className="py-3 px-3 font-bold">الطالب</th>
-                    <th className="py-3 px-3 font-bold">الدرس</th>
-                    <th className="py-3 px-3 font-bold">المدة</th>
-                    <th className="py-3 px-3 font-bold">الحالة</th>
-                    <th className="py-3 px-3 font-bold">التاريخ</th>
-                    <th className="py-3 px-3 font-bold">إجراء</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
-                  {filteredSubmissions.map((sub) => {
-                    const meta = STATUS_META[sub.status]
-                    return (
-                      <tr key={sub.id} className="hover:bg-[#FAF8F5]/70">
-                        <td className="py-3 px-3">
-                          <div className="font-bold text-[#1E293B]">
-                            {sub.student?.full_name || 'طالب'}
-                          </div>
-                          <div className="text-xs text-slate-500" dir="ltr">
-                            {sub.student?.phone}
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 text-xs font-semibold text-slate-700 max-w-[220px] truncate">
-                          {sub.lesson?.title || 'درس'}
-                        </td>
-                        <td className="py-3 px-3 font-mono text-xs text-slate-600">
-                          {formatDuration(sub.duration_seconds)}
-                        </td>
-                        <td className="py-3 px-3">
-                          <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${meta.badgeClass}`}
-                          >
-                            {meta.label}
-                          </span>
-                        </td>
-                        <td className="py-3 px-3 text-xs text-slate-500">
-                          {formatArabicDate(sub.created_at)}
-                        </td>
-                        <td className="py-3 px-3">
-                          <button
-                            type="button"
-                            disabled={deletingSubId === sub.id}
-                            onClick={() => void handleDeleteSubmission(sub.id)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-bold disabled:opacity-50"
-                          >
-                            {deletingSubId === sub.id ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
+            <>
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-right border-collapse min-w-[740px]">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-xs text-slate-500">
+                      <th className="py-3 px-3 font-bold">الطالب</th>
+                      <th className="py-3 px-3 font-bold">الدرس</th>
+                      <th className="py-3 px-3 font-bold">المدة</th>
+                      <th className="py-3 px-3 font-bold">الحالة</th>
+                      <th className="py-3 px-3 font-bold">التاريخ</th>
+                      <th className="py-3 px-3 font-bold">إجراء</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {filteredSubmissions.map((sub) => {
+                      const meta = STATUS_META[sub.status]
+                      return (
+                        <tr key={sub.id} className="hover:bg-[#FAF8F5]/70">
+                          <td className="py-3 px-3">
+                            <div className="font-bold text-[#1E293B]">
+                              {sub.student?.full_name || 'طالب'}
+                            </div>
+                            <div className="text-xs text-slate-500" dir="ltr">
+                              {sub.student?.phone}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-xs font-semibold text-slate-700 max-w-[220px] truncate">
+                            {sub.lesson?.title || 'درس'}
+                          </td>
+                          <td className="py-3 px-3 font-mono text-xs text-slate-600">
+                            {formatDuration(sub.duration_seconds)}
+                          </td>
+                          <td className="py-3 px-3">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${meta.badgeClass}`}
+                            >
+                              {meta.label}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-xs text-slate-500">
+                            {formatArabicDate(sub.created_at)}
+                          </td>
+                          <td className="py-3 px-3">
+                            <button
+                              type="button"
+                              disabled={deletingSubId === sub.id}
+                              onClick={() => setDeleteTargetSub(sub)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-bold disabled:opacity-50 cursor-pointer"
+                            >
                               <Trash2 className="w-3.5 h-3.5" />
-                            )}
-                            حذف التسجيل
-                          </button>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
+                              حذف التسجيل
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile Cards for Submissions */}
+              <div className="md:hidden space-y-3">
+                {filteredSubmissions.map((sub) => {
+                  const meta = STATUS_META[sub.status]
+                  return (
+                    <article
+                      key={sub.id}
+                      className="rounded-2xl border border-[#E5E2D9] bg-[#F8F7F3]/70 p-4 space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h3 className="font-bold text-base text-[#202B24]">
+                            {sub.student?.full_name || 'طالب'}
+                          </h3>
+                          <p className="text-xs text-[#526058]">
+                            {sub.lesson?.title || 'درس'} •{' '}
+                            {formatDuration(sub.duration_seconds)}
+                          </p>
+                        </div>
+                        <span
+                          className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold border shrink-0 ${meta.badgeClass}`}
+                        >
+                          {meta.label}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="text-xs text-[#526058]">
+                          {formatArabicDate(sub.created_at)}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={deletingSubId === sub.id}
+                          onClick={() => setDeleteTargetSub(sub)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          حذف
+                        </button>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            </>
           )}
         </div>
       )}
@@ -1160,9 +1324,33 @@ export function AdminDashboard({
         <PlatformAlertsManager onChanged={onPlatformAlertChanged} />
       )}
 
+      {/* Confirm Delete Submission Dialog */}
+      <ConfirmDialog
+        isOpen={Boolean(deleteTargetSub)}
+        title="تأكيد حذف التسجيل الصوتي"
+        description={`هل أنت متأكد من حذف تسجيل الطالب «${deleteTargetSub?.student?.full_name ?? ''}» لدرس «${deleteTargetSub?.lesson?.title ?? ''}» نهائياً؟ (الدرجات الدائمة في سجل الدرجات تبقى محفوظة).`}
+        confirmLabel="نعم، احذف التسجيل"
+        cancelLabel="إلغاء"
+        variant="danger"
+        isLoading={Boolean(deleteTargetSub && deletingSubId === deleteTargetSub.id)}
+        onConfirm={() => {
+          if (deleteTargetSub) {
+            void handleDeleteSubmission(deleteTargetSub.id).then(() =>
+              setDeleteTargetSub(null)
+            )
+          }
+        }}
+        onCancel={() => setDeleteTargetSub(null)}
+      />
+
       {/* Modal: Confirm Delete User Account */}
       {deleteTargetUser && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="تأكيد حذف الحساب نهائياً"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-rose-200 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2 text-rose-700 font-bold">
@@ -1213,7 +1401,12 @@ export function AdminDashboard({
 
       {/* Modal: Reset User Password */}
       {resetTargetUser && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="تغيير كلمة المرور"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-[#C59B27]/40 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2 text-[#0F5132] font-bold">

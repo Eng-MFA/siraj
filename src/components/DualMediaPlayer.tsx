@@ -236,7 +236,7 @@ export function DualMediaPlayer({
     <div className="space-y-3">
       {/* Dual Mode Switcher (🎬 فيديو vs 🎧 صوت فقط - توفير الباقة) */}
       {hasVideo && hasAudio && (
-        <div className="grid grid-cols-2 gap-1.5 bg-[#FAF8F5] p-1.5 rounded-2xl border border-[#C59B27]/35">
+        <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-1.5 bg-[#FAF8F5] p-1.5 rounded-2xl border border-[#C59B27]/35">
           <button
             type="button"
             onClick={() => handleSwitchMode('video')}

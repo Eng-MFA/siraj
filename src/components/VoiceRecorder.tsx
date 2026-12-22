@@ -1,11 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
-import { Loader2, Mic, RotateCcw, Send, Square, AlertCircle } from 'lucide-react'
-import { WaveformPlayer } from './WaveformPlayer'
+import {
+  AlertCircle,
+  Loader2,
+  Mic,
+  Pause,
+  Play,
+  RotateCcw,
+  Send,
+  Square,
+  Trash2,
+} from 'lucide-react'
 import { formatDuration } from '../utils/formatters'
+import { ConfirmDialog } from './ui/ConfirmDialog'
+import { WaveformPlayer } from './WaveformPlayer'
 
 interface VoiceRecorderProps {
   onSubmit?: (blob: Blob, durationSeconds: number) => Promise<void>
   onRecorded?: (blob: Blob | null, durationSeconds: number) => void
+  onDirtyChange?: (isDirty: boolean) => void
   submitLabel?: string
   compact?: boolean
   disabled?: boolean
@@ -19,7 +31,10 @@ function getPreferredMimeType(): string {
     'audio/mp4',
   ]
   for (const type of candidates) {
-    if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(type)) {
+    if (
+      typeof MediaRecorder !== 'undefined' &&
+      MediaRecorder.isTypeSupported(type)
+    ) {
       return type
     }
   }
@@ -29,15 +44,19 @@ function getPreferredMimeType(): string {
 export function VoiceRecorder({
   onSubmit,
   onRecorded,
-  submitLabel = 'إرسال التلاوة',
+  onDirtyChange,
+  submitLabel = 'إرسال الواجب',
   compact = false,
   disabled = false,
 }: VoiceRecorderProps) {
   const [isRecording, setIsRecording] = useState(false)
+  const [isPaused, setIsPaused] = useState(false)
+  const [supportsPause, setSupportsPause] = useState(false)
   const [seconds, setSeconds] = useState(0)
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null)
   const [micError, setMicError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false)
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -45,11 +64,36 @@ export function VoiceRecorder({
   const timerRef = useRef<number | null>(null)
   const secondsRef = useRef(0)
 
+  const isDirty = isRecording || isPaused || recordedBlob !== null
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty)
+  }, [isDirty, onDirtyChange])
+
+  // Prevent accidental tab close while recording or holding an unsaved audio clip
+  useEffect(() => {
+    if (!isDirty) return
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+  }, [isDirty])
+
   const stopTimer = () => {
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current)
       timerRef.current = null
     }
+  }
+
+  const startTimer = () => {
+    stopTimer()
+    timerRef.current = window.setInterval(() => {
+      secondsRef.current += 1
+      setSeconds(secondsRef.current)
+    }, 1000)
   }
 
   const cleanupStream = () => {
@@ -66,8 +110,14 @@ export function VoiceRecorder({
 
   const startRecording = async () => {
     setMicError(null)
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setMicError('متصفحك الحالي لا يدعم تسجيل الصوت مباشرة.')
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setMicError(
+        'متصفحك الحالي لا يدعم التسجيل الصوتي المباشر. يُنصح باستخدام متصفح حديث مثل Chrome أو Safari أو Edge.'
+      )
       return
     }
 
@@ -92,9 +142,14 @@ export function VoiceRecorder({
 
       const recorder = new MediaRecorder(stream, options)
       mediaRecorderRef.current = recorder
+      setSupportsPause(
+        typeof recorder.pause === 'function' &&
+          typeof recorder.resume === 'function'
+      )
       chunksRef.current = []
       secondsRef.current = 0
       setSeconds(0)
+      setIsPaused(false)
       setRecordedBlob(null)
       onRecorded?.(null, 0)
 
@@ -112,27 +167,48 @@ export function VoiceRecorder({
         const dur = Math.max(1, secondsRef.current)
         setRecordedBlob(blob)
         setIsRecording(false)
+        setIsPaused(false)
         onRecorded?.(blob, dur)
       }
 
       recorder.start(500)
       setIsRecording(true)
-      timerRef.current = window.setInterval(() => {
-        secondsRef.current += 1
-        setSeconds(secondsRef.current)
-      }, 1000)
+      startTimer()
     } catch (err) {
       cleanupStream()
       const name = err instanceof Error ? err.name : ''
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
         setMicError(
-          'تم رفض إذن الميكروفون. يرجى السماح بالوصول للميكروفون من إعدادات المتصفح ثم المحاولة مجدداً.'
+          'تم رفض إذن الميكروفون. اضغط على أيقونة القفل أو الإعدادات بجوار رابط الموقع واسمح باستخدام الميكروفون ثم أعد المحاولة.'
         )
       } else if (name === 'NotFoundError') {
-        setMicError('لم يتم العثور على ميكروفون متصل بهذا الجهاز.')
+        setMicError(
+          'لم يتم العثور على ميكروفون متصل بهذا الجهاز. يرجى توصيل ميكروفون أو سماعة والمحاولة مجدداً.'
+        )
       } else {
-        setMicError('تعذر بدء التسجيل الصوتي. يرجى التأكد من اتصال الميكروفون.')
+        setMicError(
+          'تعذر بدء التسجيل الصوتي. يرجى التأكد من أن الميكروفون غير مستخدم في تطبيق آخر ثم المحاولة مجدداً.'
+        )
       }
+    }
+  }
+
+  const togglePauseRecording = () => {
+    const recorder = mediaRecorderRef.current
+    if (!recorder) return
+    try {
+      if (recorder.state === 'recording') {
+        recorder.pause()
+        stopTimer()
+        setIsPaused(true)
+      } else if (recorder.state === 'paused') {
+        recorder.resume()
+        startTimer()
+        setIsPaused(false)
+      }
+    } catch {
+      // Some older browsers fail pause/resume gracefully
+      setSupportsPause(false)
     }
   }
 
@@ -146,12 +222,14 @@ export function VoiceRecorder({
     setRecordedBlob(null)
     setSeconds(0)
     secondsRef.current = 0
+    setIsPaused(false)
     setMicError(null)
+    setConfirmDiscardOpen(false)
     onRecorded?.(null, 0)
   }
 
   const handleSubmit = async () => {
-    if (!recordedBlob || !onSubmit) return
+    if (!recordedBlob || !onSubmit || isSubmitting) return
     setIsSubmitting(true)
     try {
       await onSubmit(recordedBlob, Math.max(1, seconds))
@@ -163,84 +241,134 @@ export function VoiceRecorder({
 
   return (
     <div
-      className={`rounded-2xl border border-[#0F5132]/20 bg-white ${
-        compact ? 'p-3.5 space-y-3' : 'p-5 space-y-4 shadow-sm'
+      className={`rounded-2xl border border-[#145B36]/25 bg-white ${
+        compact ? 'p-4 space-y-3' : 'p-5 sm:p-6 space-y-4 shadow-2xs'
       }`}
     >
       {micError && (
-        <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-[#8E1B1B] text-sm leading-relaxed"
+        >
+          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-[#C62828]" />
           <span>{micError}</span>
         </div>
       )}
 
       {!recordedBlob ? (
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-3 w-full sm:w-auto">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
             <div className="relative flex items-center justify-center">
-              {isRecording && (
-                <span className="absolute inset-0 rounded-full bg-rose-500 animate-pulse-ring" />
+              {isRecording && !isPaused && (
+                <span className="absolute inset-0 rounded-full bg-[#C62828] animate-pulse-ring" />
               )}
               <button
                 type="button"
                 disabled={disabled}
                 onClick={isRecording ? stopRecording : () => void startRecording()}
-                className={`relative z-10 flex items-center justify-center gap-2 px-5 min-h-[46px] rounded-full font-bold text-sm transition-all shadow-sm disabled:opacity-50 ${
+                className={`relative z-10 flex items-center justify-center gap-2 px-5 min-h-[48px] rounded-full font-bold text-sm sm:text-base transition-all shadow-xs disabled:opacity-50 cursor-pointer ${
                   isRecording
-                    ? 'bg-rose-600 text-white hover:bg-rose-700'
-                    : 'bg-[#0F5132] text-white hover:bg-[#145A32]'
+                    ? 'bg-[#C62828] text-white hover:bg-[#a61f1f]'
+                    : 'bg-[#145B36] text-white hover:bg-[#1D7548]'
                 }`}
               >
                 {isRecording ? (
                   <>
                     <Square className="w-4 h-4 fill-current" />
-                    إيقاف التسجيل
+                    إيقاف وإنهاء التسجيل
                   </>
                 ) : (
                   <>
-                    <Mic className="w-4 h-4" />
+                    <Mic className="w-5 h-5" />
                     {compact ? 'تسجيل رد صوتي' : 'بدء تسجيل التلاوة'}
                   </>
                 )}
               </button>
             </div>
 
+            {isRecording && supportsPause && (
+              <button
+                type="button"
+                onClick={togglePauseRecording}
+                className="inline-flex items-center justify-center gap-2 px-4 min-h-[46px] rounded-full border border-amber-300 bg-amber-50 text-amber-950 font-bold text-sm hover:bg-amber-100 transition-colors cursor-pointer"
+              >
+                {isPaused ? (
+                  <>
+                    <Play className="w-4 h-4" />
+                    استئناف
+                  </>
+                ) : (
+                  <>
+                    <Pause className="w-4 h-4" />
+                    إيقاف مؤقت
+                  </>
+                )}
+              </button>
+            )}
+
             <div className="flex flex-col">
-              <span className="text-xs font-semibold text-slate-500">
+              <span
+                role="status"
+                className={`text-xs sm:text-sm font-semibold ${
+                  isRecording
+                    ? isPaused
+                      ? 'text-[#B4690E]'
+                      : 'text-[#C62828]'
+                    : 'text-[#526058]'
+                }`}
+              >
                 {isRecording
-                  ? 'جاري التسجيل (Opus 24kbps Mono)...'
+                  ? isPaused
+                    ? 'التسجيل متوقف مؤقتاً'
+                    : 'جاري التسجيل الآن...'
                   : 'جاهز للتسجيل'}
               </span>
-              <span className="font-mono text-base font-bold text-[#1E293B]">
+              <span
+                dir="ltr"
+                className="font-mono text-lg font-extrabold text-[#202B24] tabular-nums text-right"
+              >
                 {formatDuration(seconds)}
               </span>
             </div>
           </div>
 
           {!compact && (
-            <span className="text-xs text-slate-500 bg-[#FAF8F5] px-3 py-1.5 rounded-xl border border-slate-200/70">
-              يُحفظ التسجيل بصيغة مضغوطة لتوفير البيانات
+            <span className="text-xs sm:text-sm text-[#526058] bg-[#F8F7F3] px-3.5 py-2 rounded-xl border border-[#DFDBD0]">
+              تسجيل مضغوط تلقائياً لتوفير باقة الإنترنت
             </span>
           )}
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-4">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <span className="text-sm font-bold text-[#145B36]">
+              تم تسجيل الصوت — استمع إليه للتأكد قبل الإرسال
+            </span>
+            <span className="text-xs sm:text-sm font-mono font-bold text-[#526058]">
+              المدة: {formatDuration(seconds)}
+            </span>
+          </div>
+
           <WaveformPlayer
             audioSource={recordedBlob}
-            label={`معاينة التسجيل (${formatDuration(seconds)})`}
-            height={compact ? 42 : 54}
-            compact
+            label="معاينة التسجيل قبل الإرسال"
+            height={compact ? 44 : 56}
+            compact={compact}
           />
 
           <div className="flex flex-wrap items-center justify-end gap-2.5">
             <button
               type="button"
               disabled={isSubmitting}
-              onClick={resetRecording}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-slate-700 font-semibold text-sm hover:bg-slate-50 transition-colors"
+              onClick={() => setConfirmDiscardOpen(true)}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[46px] rounded-xl border border-slate-300 bg-white text-[#202B24] font-bold text-sm hover:bg-rose-50 hover:text-[#C62828] hover:border-rose-300 transition-colors disabled:opacity-50 cursor-pointer"
             >
-              <RotateCcw className="w-4 h-4" />
-              إعادة التسجيل
+              {compact ? (
+                <RotateCcw className="w-4 h-4" />
+              ) : (
+                <Trash2 className="w-4 h-4" />
+              )}
+              حذف وإعادة التسجيل
             </button>
 
             {onSubmit && (
@@ -248,12 +376,12 @@ export function VoiceRecorder({
                 type="button"
                 disabled={isSubmitting || disabled}
                 onClick={() => void handleSubmit()}
-                className="flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-[#0F5132] text-white font-bold text-sm hover:bg-[#145A32] disabled:opacity-60 transition-colors shadow-sm"
+                className="inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[46px] rounded-xl bg-[#145B36] text-white font-bold text-sm sm:text-base hover:bg-[#1D7548] disabled:opacity-60 transition-colors shadow-xs cursor-pointer"
               >
                 {isSubmitting ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    جاري الرفع...
+                    جاري رفع التسجيل وحفظ الواجب...
                   </>
                 ) : (
                   <>
@@ -266,6 +394,17 @@ export function VoiceRecorder({
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={confirmDiscardOpen}
+        title="تأكيد حذف التسجيل الحالي"
+        description="هل أنت متأكد من حذف هذا التسجيل الصوتي؟ لا يمكن التراجع عن هذه الخطوة وسيتعيّن عليك إعادة التسجيل من البداية."
+        confirmLabel="نعم، احذف وأعد التسجيل"
+        cancelLabel="الاحتفاظ بالتسجيل"
+        variant="danger"
+        onConfirm={resetRecording}
+        onCancel={() => setConfirmDiscardOpen(false)}
+      />
     </div>
   )
 }

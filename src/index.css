@@ -1,37 +1,127 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Cairo", system-ui, -apple-system, sans-serif;
+  --font-sans: "IBM Plex Sans Arabic", "Cairo", system-ui, -apple-system, sans-serif;
   --font-quran: "Amiri Quran", "Amiri", serif;
+
+  /* Siraj Brand & Educational Design Tokens */
   --color-emerald-deep: #0F5132;
+  --color-emerald-primary: #145B36;
   --color-emerald-mid: #145A32;
+  --color-emerald-secondary: #1D7548;
   --color-gold-warm: #C59B27;
+  --color-gold-accent: #C6A334;
   --color-gold-bright: #D4AF37;
-  --color-ivory-bg: #FAF8F5;
-  --color-slate-ink: #1E293B;
+
+  /* Neutrals */
+  --color-ivory-bg: #F8F7F3;
+  --color-surface: #FFFFFF;
+  --color-slate-ink: #202B24;
+  --color-ink-primary: #202B24;
+  --color-ink-secondary: #526058;
+
+  /* Semantic Status Colors (WCAG AA contrast compliant) */
+  --color-status-error: #C62828;
+  --color-status-success: #16804A;
+  --color-status-warning: #B4690E;
 }
 
 @layer base {
   html {
     direction: rtl;
-    font-family: "Cairo", system-ui, -apple-system, sans-serif;
-    background-color: #FAF8F5;
-    color: #1E293B;
+    font-family: "IBM Plex Sans Arabic", "Cairo", system-ui, -apple-system, sans-serif;
+    font-size: 16px;
+    line-height: 1.65;
+    background-color: #F8F7F3;
+    color: #202B24;
     scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
   }
 
   body {
     min-height: 100dvh;
-    background-color: #FAF8F5;
+    background-color: #F8F7F3;
+    color: #202B24;
     position: relative;
     overflow-x: hidden;
   }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
+  img,
+  video,
+  iframe,
+  canvas,
+  svg {
+    max-width: 100%;
+  }
+
+  :focus-visible {
+    outline: 2.5px solid #0F5132;
+    outline-offset: 2px;
+  }
 }
 
-/* Subtle Islamic Geometric Arabesque SVG Watermark (3-4% opacity) */
+/* Prevent iOS Safari auto-zoom on input focus on mobile devices */
+@media (max-width: 640px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* Safe-area insets for notched iPhones and gesture-bar Android phones */
+.safe-header {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom-nav {
+  padding-bottom: calc(0.35rem + env(safe-area-inset-bottom, 0px));
+}
+
+.safe-app-pb {
+  padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 1024px) {
+  .safe-app-pb {
+    padding-bottom: 2.5rem;
+  }
+}
+
+/* Keyboard Skip Link for Accessibility */
+.skip-link {
+  position: fixed;
+  top: -120px;
+  right: 1rem;
+  z-index: 100;
+  padding: 0.75rem 1.25rem;
+  border-radius: 0.75rem;
+  background-color: #0F5132;
+  color: #FFFFFF;
+  font-weight: 700;
+  font-size: 0.9375rem;
+  box-shadow: 0 10px 25px rgba(15, 81, 50, 0.25);
+  transition: top 0.15s ease;
+}
+
+.skip-link:focus {
+  top: 0.75rem;
+  outline: 3px solid #D4AF37;
+  outline-offset: 2px;
+}
+
+/* Subtle Islamic Geometric Arabesque SVG Watermark (ultra-light, non-distracting) */
 .islamic-watermark {
-  background-color: #FAF8F5;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%230F5132' stroke-opacity='0.04' stroke-width='1.1'%3E%3Cpath d='M60 10L72 36L100 32L88 58L110 74L84 84L88 110L60 98L32 110L36 84L10 74L32 58L20 32L48 36Z'/%3E%3Ccircle cx='60' cy='60' r='18' stroke='%23C59B27' stroke-opacity='0.045'/%3E%3Cpath d='M0 0L20 20M120 0L100 20M0 120L20 100M120 120L100 100'/%3E%3C/g%3E%3C/svg%3E");
+  background-color: #F8F7F3;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%23145B36' stroke-opacity='0.032' stroke-width='1'%3E%3Cpath d='M60 10L72 36L100 32L88 58L110 74L84 84L88 110L60 98L32 110L36 84L10 74L32 58L20 32L48 36Z'/%3E%3Ccircle cx='60' cy='60' r='18' stroke='%23C6A334' stroke-opacity='0.04'/%3E%3Cpath d='M0 0L20 20M120 0L100 20M0 120L20 100M120 120L100 100'/%3E%3C/g%3E%3C/svg%3E");
   background-repeat: repeat;
 }
 
@@ -58,6 +148,21 @@
   animation: pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
 }
 
+/* Respect Reduced Motion Preferences */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 /* Custom sleek scrollbar */
 ::-webkit-scrollbar {
   width: 7px;
@@ -69,10 +174,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #c5b9a5;
+  background: #c0b5a2;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #0F5132;
+  background: #145B36;
 }

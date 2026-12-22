@@ -55,6 +55,8 @@ export interface ChapterSubscription {
 
 export type LessonAttachmentType = 'pdf' | 'image' | 'link'
 
+export type CurriculumItemType = 'lesson' | 'assignment'
+
 export interface LessonAttachment {
   id: string
   title: string
@@ -75,6 +77,8 @@ export interface Lesson {
   thumbnail_url: string | null
   requires_recitation: boolean
   has_assignment: boolean
+  item_type?: CurriculumItemType
+  required_lesson_ids?: string[]
   attachments: LessonAttachment[]
   quran_text: string
   tajweed_rules_summary: string
@@ -90,10 +94,19 @@ export interface LessonProgress {
   updated_at: string
 }
 
+export type TajweedNoteCategory =
+  | 'مخارج الحروف'
+  | 'الغنة'
+  | 'المدود'
+  | 'أحكام التجويد'
+  | 'الوقف والابتداء'
+  | 'ملاحظات عامة'
+
 export interface TimestampComment {
   time: number
   comment: string
   author_name: string
+  category?: TajweedNoteCategory
 }
 
 export interface Submission {

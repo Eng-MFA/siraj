@@ -1,34 +1,42 @@
-import { useCallback, useEffect, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react'
 import {
   BookOpen,
   ClipboardCheck,
   Download,
-  GraduationCap,
+  Home,
   Layers,
   LogIn,
   LogOut,
   Megaphone,
+  Mic,
   Share2,
   Shield,
   ShieldAlert,
   UserCircle2,
 } from 'lucide-react'
-import { AdminDashboard } from './components/AdminDashboard'
-import { AnnouncementsManager } from './components/AnnouncementsManager'
+import { AssignmentsView } from './components/AssignmentsView'
 import { AuthModal } from './components/AuthModal'
 import { BrandLogo } from './components/BrandLogo'
-import { CurriculumManager } from './components/CurriculumManager'
+import { CorrectionsView } from './components/CorrectionsView'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { HomeDashboard } from './components/HomeDashboard'
 import { LessonView } from './components/LessonView'
 import { NotificationsBell } from './components/NotificationsBell'
 import { PlatformAlertBanner } from './components/PlatformAlertBanner'
 import { ProfilePage } from './components/ProfilePage'
 import { PwaInstallBanner, usePwaInstall } from './components/PwaInstallBanner'
-import { ReviewDashboard } from './components/ReviewDashboard'
 import { SetupGuideCard } from './components/SetupGuideCard'
 import { SharePlatformModal } from './components/SharePlatformModal'
-import { StudentDashboard } from './components/StudentDashboard'
 import { ToastProvider, useToast } from './components/ToastProvider'
+import { ConfirmDialog } from './components/ui/ConfirmDialog'
+import { PageLoadingSkeleton } from './components/ui/Primitives'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import type {
   AppNotification,
@@ -39,16 +47,74 @@ import type {
   StudentGrade,
   Submission,
 } from './types/database'
-import { ROLE_META } from './utils/formatters'
+import {
+  buildLatestSubmissionMap,
+  getAssignmentPrerequisiteStatus,
+  isAssignmentItem,
+  ROLE_META,
+} from './utils/formatters'
+
+// Lazy-load heavier staff/management bundles for faster initial load (Phase 10)
+const AdminDashboard = lazy(() =>
+  import('./components/AdminDashboard').then((m) => ({
+    default: m.AdminDashboard,
+  }))
+)
+const ReviewDashboard = lazy(() =>
+  import('./components/ReviewDashboard').then((m) => ({
+    default: m.ReviewDashboard,
+  }))
+)
+const CurriculumManager = lazy(() =>
+  import('./components/CurriculumManager').then((m) => ({
+    default: m.CurriculumManager,
+  }))
+)
+const AnnouncementsManager = lazy(() =>
+  import('./components/AnnouncementsManager').then((m) => ({
+    default: m.AnnouncementsManager,
+  }))
+)
 
 type ActiveView =
+  | 'home'
   | 'lessons'
-  | 'student'
+  | 'assignments'
+  | 'corrections'
   | 'review'
   | 'curriculum'
   | 'announcements'
   | 'admin'
   | 'profile'
+
+type AdminTab =
+  | 'staff'
+  | 'users'
+  | 'chapters'
+  | 'lessons'
+  | 'assignments'
+  | 'data'
+  | 'announcements'
+  | 'platform_alerts'
+
+const VALID_VIEWS: ReadonlySet<string> = new Set([
+  'home',
+  'lessons',
+  'assignments',
+  'corrections',
+  'review',
+  'curriculum',
+  'announcements',
+  'admin',
+  'profile',
+])
+
+function readInitialViewFromHash(): ActiveView {
+  if (typeof window === 'undefined') return 'home'
+  const raw = window.location.hash.replace(/^#\/?/, '').trim()
+  if (raw === 'student') return 'corrections' // Backward-compatible redirect
+  return VALID_VIEWS.has(raw) ? (raw as ActiveView) : 'home'
+}
 
 function SirajPlatform() {
   const { showToast } = useToast()
@@ -77,22 +143,64 @@ function SirajPlatform() {
     Record<string, LessonProgress>
   >({})
   const [isLoadingSubmissions, setIsLoadingSubmissions] = useState(false)
-  const [activeView, setActiveView] = useState<ActiveView>('lessons')
+  const [activeView, setActiveView] = useState<ActiveView>(
+    readInitialViewFromHash
+  )
   const [announcementRefreshKey, setAnnouncementRefreshKey] = useState(0)
   const [platformAlertRefreshKey, setPlatformAlertRefreshKey] = useState(0)
-  const [homeResetKey, setHomeResetKey] = useState(0)
+  const [lessonsResetKey, setLessonsResetKey] = useState(0)
 
-  // Deep-link focus states from notifications
+  // Deep-link focus states
   const [focusedLessonId, setFocusedLessonId] = useState<string | null>(null)
-  const [focusedSubmissionId, setFocusedSubmissionId] = useState<string | null>(null)
-  const [adminInitialTab, setAdminInitialTab] = useState<
-    | 'staff'
-    | 'users'
-    | 'chapters'
-    | 'lessons'
-    | 'announcements'
-    | 'platform_alerts'
-  >('staff')
+  const [focusedAssignmentLessonId, setFocusedAssignmentLessonId] = useState<
+    string | null
+  >(null)
+  const [focusedSubmissionId, setFocusedSubmissionId] = useState<string | null>(
+    null
+  )
+  const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('staff')
+  const [curriculumInitialMode, setCurriculumInitialMode] = useState<
+    'chapters' | 'lessons' | 'assignments'
+  >('chapters')
+
+  // Unsaved audio recording guard across global navigation
+  const [isRecordingDirty, setIsRecordingDirty] = useState(false)
+  const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(
+    null
+  )
+
+  const syncHash = useCallback((view: ActiveView) => {
+    try {
+      const target = view === 'home' ? '#home' : `#${view}`
+      if (window.location.hash !== target) {
+        window.history.replaceState(null, '', target)
+      }
+    } catch {
+      // Ignore history restrictions
+    }
+  }, [])
+
+  const runGuardedNav = useCallback(
+    (action: () => void) => {
+      if (isRecordingDirty) {
+        setPendingNavAction(() => action)
+        return
+      }
+      action()
+    },
+    [isRecordingDirty]
+  )
+
+  const navigateTo = useCallback(
+    (view: ActiveView) => {
+      runGuardedNav(() => {
+        setActiveView(view)
+        syncHash(view)
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      })
+    },
+    [runGuardedNav, syncHash]
+  )
 
   const fetchChapters = useCallback(async () => {
     if (!supabase) return
@@ -224,13 +332,25 @@ function SirajPlatform() {
         if (nextCompleted && !wasCompleted) {
           await recordDailyActivity()
           showToast(
-            'أحسنت! أتممت ٧٠٪ من الدرس وتم فتح الدرس التالي وتحديث سلسلتك اليومية 🔥',
+            'أحسنت! أتممت ٧٠٪ من الدرس وتم فتح الدرس التالي وتحديث سلسلتك اليومية.',
             'success'
           )
         }
       }
     },
     [lessonProgressMap, profile, recordDailyActivity, showToast]
+  )
+
+  const handleLessonOpened = useCallback(
+    (lessonId: string) => {
+      if (!profile) return
+      try {
+        localStorage.setItem(`siraj_last_lesson_${profile.id}`, lessonId)
+      } catch {
+        // Ignore storage error
+      }
+    },
+    [profile]
   )
 
   const loadUserSession = useCallback(async () => {
@@ -246,6 +366,8 @@ function SirajPlatform() {
     if (!session?.user) {
       setProfile(null)
       setMySubmissions([])
+      setMyGrades([])
+      setLessonProgressMap({})
       setSubscribedChapterIds([])
       setIsInitializing(false)
       return
@@ -287,13 +409,19 @@ function SirajPlatform() {
       } else {
         setProfile(null)
         setMySubmissions([])
+        setMyGrades([])
+        setLessonProgressMap({})
         setSubscribedChapterIds([])
-        setActiveView('lessons')
+        setActiveView('home')
       }
     })
 
+    const onHashChange = () => setActiveView(readInitialViewFromHash())
+    window.addEventListener('hashchange', onHashChange)
+
     return () => {
       subscription.unsubscribe()
+      window.removeEventListener('hashchange', onHashChange)
     }
   }, [fetchChapters, fetchLessons, loadUserSession])
 
@@ -307,8 +435,11 @@ function SirajPlatform() {
     await supabase.auth.signOut()
     setProfile(null)
     setMySubmissions([])
+    setMyGrades([])
+    setLessonProgressMap({})
     setSubscribedChapterIds([])
-    setActiveView('lessons')
+    setActiveView('home')
+    syncHash('home')
     showToast('تم تسجيل الخروج بنجاح', 'info')
   }
 
@@ -346,13 +477,19 @@ function SirajPlatform() {
 
   const handleNavigateFromNotification = (item: AppNotification) => {
     if (item.type === 'new_lesson') {
-      setFocusedLessonId(item.related_id)
-      setActiveView('lessons')
+      const target = lessons.find((l) => l.id === item.related_id)
+      if (target && isAssignmentItem(target)) {
+        setFocusedAssignmentLessonId(target.id)
+        navigateTo('assignments')
+      } else {
+        setFocusedLessonId(item.related_id)
+        navigateTo('lessons')
+      }
       return
     }
     if (item.type === 'password_reset' && profile?.role === 'admin') {
       setAdminInitialTab('users')
-      setActiveView('admin')
+      navigateTo('admin')
       return
     }
     if (item.type === 'new_submission') {
@@ -362,7 +499,7 @@ function SirajPlatform() {
         profile?.role === 'admin'
       ) {
         setFocusedSubmissionId(item.related_id)
-        setActiveView('review')
+        navigateTo('review')
       }
       return
     }
@@ -373,12 +510,76 @@ function SirajPlatform() {
         profile?.role === 'admin'
       ) {
         setFocusedSubmissionId(item.related_id)
-        setActiveView('review')
+        navigateTo('review')
       } else {
-        setActiveView('student')
+        navigateTo('corrections')
       }
     }
   }
+
+  const handleOpenLessonById = useCallback(
+    (lessonId: string) => {
+      runGuardedNav(() => {
+        if (lessonId) {
+          setFocusedLessonId(lessonId)
+        } else {
+          setLessonsResetKey((k) => k + 1)
+        }
+        setActiveView('lessons')
+        syncHash('lessons')
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      })
+    },
+    [runGuardedNav, syncHash]
+  )
+
+  const handleOpenAssignmentByLessonId = useCallback(
+    (lessonId?: string) => {
+      runGuardedNav(() => {
+        setFocusedAssignmentLessonId(lessonId || null)
+        setActiveView('assignments')
+        syncHash('assignments')
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      })
+    },
+    [runGuardedNav, syncHash]
+  )
+
+  const handleOpenReviewSubmission = useCallback(
+    (submissionId?: string) => {
+      runGuardedNav(() => {
+        if (submissionId) setFocusedSubmissionId(submissionId)
+        setActiveView('review')
+        syncHash('review')
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      })
+    },
+    [runGuardedNav, syncHash]
+  )
+
+  const handleOpenAdminTab = useCallback(
+    (tab: AdminTab) => {
+      runGuardedNav(() => {
+        setAdminInitialTab(tab)
+        setActiveView('admin')
+        syncHash('admin')
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      })
+    },
+    [runGuardedNav, syncHash]
+  )
+
+  const handleOpenCurriculumMode = useCallback(
+    (mode: 'chapters' | 'lessons' | 'assignments') => {
+      runGuardedNav(() => {
+        setCurriculumInitialMode(mode)
+        setActiveView('curriculum')
+        syncHash('curriculum')
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      })
+    },
+    [runGuardedNav, syncHash]
+  )
 
   const handleInstallClick = () => {
     if (hasNativePrompt) {
@@ -387,6 +588,28 @@ function SirajPlatform() {
       setShowIosModal(true)
     }
   }
+
+  const latestSubByLesson = useMemo(
+    () => buildLatestSubmissionMap(mySubmissions),
+    [mySubmissions]
+  )
+
+  const requiredAssignmentsCount = useMemo(() => {
+    if (!profile || profile.role !== 'student') return 0
+    return lessons
+      .filter(isAssignmentItem)
+      .filter((ass) => {
+        const prereq = getAssignmentPrerequisiteStatus(
+          ass,
+          lessons,
+          lessonProgressMap,
+          false
+        )
+        if (!prereq.isUnlocked) return false
+        const sub = latestSubByLesson.get(ass.id)
+        return !sub || sub.status === 'needs_revision'
+      }).length
+  }, [profile, lessons, lessonProgressMap, latestSubByLesson])
 
   if (!isSupabaseConfigured) {
     return <SetupGuideCard />
@@ -398,87 +621,134 @@ function SirajPlatform() {
     profile?.role === 'admin'
   const isTeacher = profile?.role === 'teacher'
   const isAdmin = profile?.role === 'admin'
+  const isStudent = profile?.role === 'student'
 
   const effectiveView: ActiveView =
     activeView === 'admin' && !isAdmin
-      ? 'lessons'
+      ? 'home'
       : (activeView === 'curriculum' || activeView === 'announcements') &&
           !isTeacher &&
           !isAdmin
-        ? 'lessons'
+        ? 'home'
         : activeView === 'review' && !canReview
-          ? 'lessons'
-          : (activeView === 'student' || activeView === 'profile') && !profile
-            ? 'lessons'
+          ? 'home'
+          : (activeView === 'corrections' || activeView === 'profile') &&
+              !profile
+            ? 'home'
             : activeView
 
-  const handleGoHome = () => {
-    setActiveView('lessons')
-    setHomeResetKey((k) => k + 1)
-  }
-
   return (
-    <div className="min-h-screen islamic-watermark flex flex-col pb-20 sm:pb-8">
+    <div className="min-h-screen islamic-watermark flex flex-col safe-app-pb">
+      {/* Keyboard Skip Link */}
+      <a href="#main-content" className="skip-link">
+        تخطي إلى المحتوى الرئيسي
+      </a>
+
       {/* Top Sticky Header */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#C59B27]/25 shadow-2xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 sm:h-18 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 safe-header bg-white/95 backdrop-blur-md border-b border-[#C6A334]/30 shadow-2xs">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 sm:h-18 flex items-center justify-between gap-2 sm:gap-3">
           <button
             type="button"
-            onClick={handleGoHome}
-            className="text-right focus:outline-none cursor-pointer"
-            title="العودة للصفحة الرئيسية"
+            onClick={() => navigateTo('home')}
+            className="text-right cursor-pointer shrink-0"
+            title="العودة إلى الرئيسية"
           >
             <BrandLogo size="sm" showSubtitle />
           </button>
 
           {/* Desktop Navigation */}
-          <nav className="hidden md:flex items-center gap-1 bg-[#FAF8F5] p-1 rounded-2xl border border-slate-200/80">
+          <nav
+            aria-label="التنقل الرئيسي"
+            className="hidden lg:flex items-center gap-1 bg-[#F8F7F3] p-1 rounded-2xl border border-[#E5E2D9]"
+          >
             <button
               type="button"
-              onClick={handleGoHome}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
+              onClick={() => navigateTo('home')}
+              aria-current={effectiveView === 'home' ? 'page' : undefined}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
+                effectiveView === 'home'
+                  ? 'bg-[#145B36] text-white'
+                  : 'text-[#202B24] hover:bg-white'
+              }`}
+            >
+              <Home className="w-4 h-4" />
+              الرئيسية
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                runGuardedNav(() => {
+                  setLessonsResetKey((k) => k + 1)
+                  setActiveView('lessons')
+                  syncHash('lessons')
+                })
+              }}
+              aria-current={effectiveView === 'lessons' ? 'page' : undefined}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
                 effectiveView === 'lessons'
-                  ? 'bg-[#0F5132] text-white'
-                  : 'text-slate-700 hover:bg-white'
+                  ? 'bg-[#145B36] text-white'
+                  : 'text-[#202B24] hover:bg-white'
               }`}
             >
               <BookOpen className="w-4 h-4" />
-              الأبواب والدروس
+              الدروس
             </button>
-
-            {profile && (
-              <button
-                type="button"
-                onClick={() => setActiveView('student')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
-                  effectiveView === 'student'
-                    ? 'bg-[#0F5132] text-white'
-                    : 'text-slate-700 hover:bg-white'
-                }`}
-              >
-                <GraduationCap className="w-4 h-4" />
-                لوحتي
-              </button>
-            )}
 
             <button
               type="button"
-              onClick={() => setShareModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-[#0F5132] bg-amber-50/80 hover:bg-amber-100 border border-[#D4AF37]/45 transition-colors cursor-pointer"
-              title="مشاركة منصة سراج مع الآخرين"
+              onClick={() => navigateTo('assignments')}
+              aria-current={
+                effectiveView === 'assignments' ? 'page' : undefined
+              }
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
+                effectiveView === 'assignments'
+                  ? 'bg-[#145B36] text-white'
+                  : 'text-[#202B24] hover:bg-white'
+              }`}
             >
-              <Share2 className="w-4 h-4 text-[#C59B27]" />
-              مشاركة
+              <Mic className="w-4 h-4" />
+              الواجبات
+              {requiredAssignmentsCount > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[11px] font-extrabold ${
+                    effectiveView === 'assignments'
+                      ? 'bg-[#C6A334] text-[#202B24]'
+                      : 'bg-rose-100 text-[#C62828]'
+                  }`}
+                >
+                  {requiredAssignmentsCount}
+                </span>
+              )}
             </button>
+
+            {profile && isStudent && (
+              <button
+                type="button"
+                onClick={() => navigateTo('corrections')}
+                aria-current={
+                  effectiveView === 'corrections' ? 'page' : undefined
+                }
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
+                  effectiveView === 'corrections'
+                    ? 'bg-[#145B36] text-white'
+                    : 'text-[#202B24] hover:bg-white'
+                }`}
+              >
+                <ClipboardCheck className="w-4 h-4" />
+                تصحيحاتي
+              </button>
+            )}
 
             {canReview && (
               <button
                 type="button"
-                onClick={() => setActiveView('review')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
+                onClick={() => navigateTo('review')}
+                aria-current={effectiveView === 'review' ? 'page' : undefined}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
                   effectiveView === 'review'
-                    ? 'bg-[#0F5132] text-white'
-                    : 'text-slate-700 hover:bg-white'
+                    ? 'bg-[#145B36] text-white'
+                    : 'text-[#202B24] hover:bg-white'
                 }`}
               >
                 <ClipboardCheck className="w-4 h-4" />
@@ -490,23 +760,29 @@ function SirajPlatform() {
               <>
                 <button
                   type="button"
-                  onClick={() => setActiveView('curriculum')}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
+                  onClick={() => navigateTo('curriculum')}
+                  aria-current={
+                    effectiveView === 'curriculum' ? 'page' : undefined
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
                     effectiveView === 'curriculum'
-                      ? 'bg-[#0F5132] text-white'
-                      : 'text-slate-700 hover:bg-white'
+                      ? 'bg-[#145B36] text-white'
+                      : 'text-[#202B24] hover:bg-white'
                   }`}
                 >
                   <Layers className="w-4 h-4" />
-                  إدارة الدروس
+                  المنهج
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveView('announcements')}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
+                  onClick={() => navigateTo('announcements')}
+                  aria-current={
+                    effectiveView === 'announcements' ? 'page' : undefined
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
                     effectiveView === 'announcements'
-                      ? 'bg-[#0F5132] text-white'
-                      : 'text-slate-700 hover:bg-white'
+                      ? 'bg-[#145B36] text-white'
+                      : 'text-[#202B24] hover:bg-white'
                   }`}
                 >
                   <Megaphone className="w-4 h-4" />
@@ -518,14 +794,12 @@ function SirajPlatform() {
             {isAdmin && (
               <button
                 type="button"
-                onClick={() => {
-                  setAdminInitialTab('staff')
-                  setActiveView('admin')
-                }}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
+                onClick={() => handleOpenAdminTab('staff')}
+                aria-current={effectiveView === 'admin' ? 'page' : undefined}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
                   effectiveView === 'admin'
-                    ? 'bg-[#0F5132] text-white'
-                    : 'text-slate-700 hover:bg-white'
+                    ? 'bg-[#145B36] text-white'
+                    : 'text-[#202B24] hover:bg-white'
                 }`}
               >
                 <Shield className="w-4 h-4" />
@@ -534,8 +808,20 @@ function SirajPlatform() {
             )}
           </nav>
 
-          {/* Header Actions: Notifications + Install + Auth/User */}
-          <div className="flex items-center gap-2">
+          {/* Header Actions: Share + Notifications + Install + Auth/Profile */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {/* Universal Share Button — available across ALL accounts & screens */}
+            <button
+              type="button"
+              onClick={() => setShareModalOpen(true)}
+              aria-label="مشاركة منصة سراج"
+              title="مشاركة منصة سراج مع الآخرين"
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 min-w-[42px] min-h-[42px] rounded-xl text-xs sm:text-sm font-bold text-[#145B36] bg-amber-50/90 hover:bg-amber-100 border border-[#C6A334]/55 transition-colors cursor-pointer shrink-0"
+            >
+              <Share2 className="w-4 h-4 text-[#C6A334]" />
+              <span className="hidden sm:inline">مشاركة</span>
+            </button>
+
             {profile && profile.is_active && (
               <NotificationsBell
                 userId={profile.id}
@@ -547,33 +833,35 @@ function SirajPlatform() {
               <button
                 type="button"
                 onClick={handleInstallClick}
-                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[42px] rounded-xl bg-amber-50 border border-[#C59B27]/50 text-[#8B6914] font-bold text-xs hover:bg-amber-100 transition-colors"
+                aria-label="تثبيت تطبيق سراج"
+                className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 min-w-[42px] min-h-[42px] rounded-xl bg-amber-50 border border-[#C6A334]/55 text-[#8B6914] font-bold text-xs sm:text-sm hover:bg-amber-100 transition-colors cursor-pointer shrink-0"
               >
                 <Download className="w-4 h-4" />
-                <span className="hidden sm:inline">تثبيت التطبيق</span>
+                <span className="hidden xl:inline">تثبيت التطبيق</span>
               </button>
             )}
 
             {isInitializing ? (
-              <div className="w-28 h-10 rounded-xl bg-slate-100 animate-pulse" />
+              <div className="w-24 h-10 rounded-xl bg-slate-100 animate-pulse" />
             ) : profile ? (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setActiveView('profile')}
-                  className={`inline-flex items-center gap-2 px-3 py-1.5 min-h-[42px] rounded-xl border transition-colors ${
+                  onClick={() => navigateTo('profile')}
+                  aria-label="حسابي والملف الشخصي"
+                  title="حسابي وتعديل كلمة المرور"
+                  className={`hidden sm:inline-flex items-center gap-2 px-3 py-1.5 min-h-[42px] rounded-xl border transition-colors cursor-pointer ${
                     effectiveView === 'profile'
-                      ? 'bg-[#0F5132] text-white border-[#0F5132]'
-                      : 'bg-[#FAF8F5] border-slate-200 hover:border-[#C59B27]'
+                      ? 'bg-[#145B36] text-white border-[#145B36]'
+                      : 'bg-[#F8F7F3] border-[#E5E2D9] hover:border-[#C6A334]'
                   }`}
-                  title="الملف الشخصي وتغيير كلمة المرور"
                 >
-                  <UserCircle2 className="w-4 h-4 text-[#C59B27] shrink-0" />
-                  <span className="hidden sm:inline text-xs font-bold">
+                  <UserCircle2 className="w-4 h-4 text-[#C6A334] shrink-0" />
+                  <span className="text-xs sm:text-sm font-bold max-w-[120px] truncate">
                     {profile.full_name}
                   </span>
                   <span
-                    className={`hidden sm:inline px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    className={`hidden xl:inline px-2 py-0.5 rounded-full text-[11px] font-bold border ${
                       ROLE_META[profile.role].badgeClass
                     }`}
                   >
@@ -583,22 +871,23 @@ function SirajPlatform() {
 
                 <button
                   type="button"
-                  onClick={() => void handleLogout()}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[42px] rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-xs font-bold transition-colors"
+                  onClick={() => runGuardedNav(() => void handleLogout())}
+                  aria-label="تسجيل الخروج"
                   title="تسجيل الخروج"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 min-w-[42px] min-h-[42px] rounded-xl border border-[#DFDBD0] bg-white text-[#202B24] hover:bg-rose-50 hover:text-[#C62828] hover:border-rose-300 text-xs sm:text-sm font-bold transition-colors cursor-pointer shrink-0"
                 >
                   <LogOut className="w-4 h-4" />
-                  <span className="hidden sm:inline">خروج</span>
+                  <span className="hidden xl:inline">خروج</span>
                 </button>
               </div>
             ) : (
               <button
                 type="button"
                 onClick={() => openAuth('login')}
-                className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 min-h-[44px] rounded-xl bg-[#0F5132] text-white font-bold text-xs sm:text-sm hover:bg-[#145A32] transition-colors shadow-xs"
+                className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 min-h-[42px] rounded-xl bg-[#145B36] text-white font-bold text-xs sm:text-sm hover:bg-[#1D7548] transition-colors shadow-2xs cursor-pointer shrink-0"
               >
                 <LogIn className="w-4 h-4 text-[#FDE68A]" />
-                <span>تسجيل الدخول / إنشاء حساب</span>
+                <span>دخول</span>
               </button>
             )}
           </div>
@@ -606,7 +895,10 @@ function SirajPlatform() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+      <main
+        id="main-content"
+        className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 py-5 sm:py-7 space-y-6"
+      >
         <PwaInstallBanner
           hasNativePrompt={hasNativePrompt}
           isIos={isIos}
@@ -619,42 +911,49 @@ function SirajPlatform() {
 
         <PlatformAlertBanner refreshTrigger={platformAlertRefreshKey} />
 
-        {profile && (
-          <div className="sm:hidden flex items-center justify-between bg-white rounded-2xl border border-slate-200 px-4 py-2.5">
-            <span className="text-xs font-bold text-[#1E293B]">
-              مرحباً، {profile.full_name}
-            </span>
-            <span
-              className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                ROLE_META[profile.role].badgeClass
-              }`}
-            >
-              {ROLE_META[profile.role].label}
-            </span>
-          </div>
-        )}
-
         {profile && !profile.is_active ? (
-          <div className="bg-white rounded-3xl border border-rose-200 p-8 text-center space-y-4 max-w-lg mx-auto">
-            <div className="w-14 h-14 mx-auto rounded-full bg-rose-50 text-rose-600 flex items-center justify-center">
+          <div
+            role="alert"
+            className="bg-white rounded-3xl border border-rose-200 p-8 text-center space-y-4 max-w-lg mx-auto"
+          >
+            <div className="w-14 h-14 mx-auto rounded-full bg-rose-50 text-[#C62828] flex items-center justify-center">
               <ShieldAlert className="w-7 h-7" />
             </div>
-            <h2 className="text-lg font-bold text-[#1E293B]">
+            <h1 className="text-xl font-extrabold text-[#202B24]">
               تم إيقاف هذا الحساب مؤقتاً
-            </h2>
-            <p className="text-sm text-slate-600">
+            </h1>
+            <p className="text-sm text-[#526058]">
               يرجى التواصل مع إدارة منصة سراج أو الشيخ المشرف لإعادة تفعيل الحساب.
             </p>
             <button
               type="button"
               onClick={() => void handleLogout()}
-              className="px-5 py-2.5 min-h-[44px] rounded-xl bg-slate-800 text-white text-sm font-bold"
+              className="px-5 py-2.5 min-h-[44px] rounded-xl bg-[#202B24] text-white text-sm font-bold cursor-pointer"
             >
               تسجيل الخروج
             </button>
           </div>
         ) : (
-          <>
+          <Suspense fallback={<PageLoadingSkeleton />}>
+            {effectiveView === 'home' && (
+              <HomeDashboard
+                currentUser={profile}
+                chapters={chapters}
+                lessons={lessons}
+                submissions={mySubmissions}
+                grades={myGrades}
+                lessonProgressMap={lessonProgressMap}
+                announcementRefreshKey={announcementRefreshKey}
+                onNavigate={navigateTo}
+                onOpenLesson={handleOpenLessonById}
+                onOpenAssignment={handleOpenAssignmentByLessonId}
+                onOpenReviewSubmission={handleOpenReviewSubmission}
+                onOpenAdminTab={handleOpenAdminTab}
+                onOpenCurriculumMode={handleOpenCurriculumMode}
+                onOpenAuth={openAuth}
+              />
+            )}
+
             {effectiveView === 'lessons' && (
               <LessonView
                 chapters={chapters}
@@ -665,29 +964,48 @@ function SirajPlatform() {
                 currentUser={profile}
                 isLoadingLessons={isLoadingLessons}
                 announcementRefreshKey={announcementRefreshKey}
-                homeResetKey={homeResetKey}
+                homeResetKey={lessonsResetKey}
                 focusedLessonId={focusedLessonId}
                 onClearFocusedLesson={() => setFocusedLessonId(null)}
+                onLessonOpened={handleLessonOpened}
                 onSaveLessonProgress={handleSaveLessonProgress}
                 onToggleChapterSubscription={handleToggleChapterSubscription}
                 onOpenAuth={openAuth}
+                onOpenAssignmentForLesson={handleOpenAssignmentByLessonId}
+                onOpenCorrectionForLesson={() => navigateTo('corrections')}
+              />
+            )}
+
+            {effectiveView === 'assignments' && (
+              <AssignmentsView
+                chapters={chapters}
+                lessons={lessons}
+                submissions={mySubmissions}
+                grades={myGrades}
+                lessonProgressMap={lessonProgressMap}
+                currentUser={profile}
+                focusedAssignmentLessonId={focusedAssignmentLessonId}
+                onClearFocusedAssignment={() =>
+                  setFocusedAssignmentLessonId(null)
+                }
+                onOpenLesson={handleOpenLessonById}
+                onOpenCorrection={() => navigateTo('corrections')}
+                onOpenAuth={openAuth}
+                onRecordingDirtyChange={setIsRecordingDirty}
                 onSubmissionCreated={async () => {
                   await recordDailyActivity()
                   if (profile) await fetchMySubmissions(profile.id)
-                  setActiveView('student')
                 }}
               />
             )}
 
-            {effectiveView === 'student' && profile && (
-              <StudentDashboard
+            {effectiveView === 'corrections' && profile && (
+              <CorrectionsView
                 currentUser={profile}
-                lessons={lessons}
                 submissions={mySubmissions}
                 grades={myGrades}
                 isLoading={isLoadingSubmissions}
-                announcementRefreshKey={announcementRefreshKey}
-                onGoToLessons={handleGoHome}
+                onGoToAssignments={handleOpenAssignmentByLessonId}
               />
             )}
 
@@ -705,8 +1023,10 @@ function SirajPlatform() {
               profile &&
               (isTeacher || isAdmin) && (
                 <CurriculumManager
+                  key={curriculumInitialMode}
                   chapters={chapters}
                   lessons={lessons}
+                  initialMode={curriculumInitialMode}
                   onChaptersUpdated={fetchChapters}
                   onLessonsUpdated={fetchLessons}
                 />
@@ -744,100 +1064,243 @@ function SirajPlatform() {
                 }
               />
             )}
-          </>
+          </Suspense>
         )}
       </main>
 
-      {/* Sticky Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-1 py-1.5 flex items-center justify-around overflow-x-auto">
+      {/* Sticky Mobile Bottom Navigation (Max 5 well-spaced items — zero overflow!) */}
+      <nav
+        aria-label="شريط التنقل السفلي"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 safe-bottom-nav bg-white/95 backdrop-blur-md border-t border-[#E5E2D9] px-1 pt-1 grid grid-flow-col auto-cols-fr shadow-[0_-2px_10px_rgba(0,0,0,0.04)]"
+      >
         <button
           type="button"
-          onClick={handleGoHome}
-          className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold shrink-0 ${
-            effectiveView === 'lessons' ? 'text-[#0F5132]' : 'text-slate-500'
+          onClick={() => navigateTo('home')}
+          aria-current={effectiveView === 'home' ? 'page' : undefined}
+          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
+            effectiveView === 'home' ? 'text-[#145B36]' : 'text-[#526058]'
           }`}
         >
-          <BookOpen className="w-5 h-5" />
-          <span>الأبواب</span>
+          <Home className="w-5 h-5" />
+          <span>الرئيسية</span>
         </button>
 
-        {profile && (
-          <button
-            type="button"
-            onClick={() => setActiveView('student')}
-            className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold shrink-0 ${
-              effectiveView === 'student' ? 'text-[#0F5132]' : 'text-slate-500'
-            }`}
-          >
-            <GraduationCap className="w-5 h-5" />
-            <span>لوحتي</span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => setShareModalOpen(true)}
-          className="flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold text-[#0F5132] shrink-0"
-        >
-          <Share2 className="w-5 h-5 text-[#C59B27]" />
-          <span>مشاركة</span>
-        </button>
-
-        {canReview && (
-          <button
-            type="button"
-            onClick={() => setActiveView('review')}
-            className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold shrink-0 ${
-              effectiveView === 'review' ? 'text-[#0F5132]' : 'text-slate-500'
-            }`}
-          >
-            <ClipboardCheck className="w-5 h-5" />
-            <span>التصحيح</span>
-          </button>
-        )}
-
-        {isTeacher && (
+        {profile && isAdmin ? (
           <>
             <button
               type="button"
-              onClick={() => setActiveView('curriculum')}
-              className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold shrink-0 ${
-                effectiveView === 'curriculum'
-                  ? 'text-[#0F5132]'
-                  : 'text-slate-500'
+              onClick={() => handleOpenAdminTab('staff')}
+              aria-current={effectiveView === 'admin' ? 'page' : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
+                effectiveView === 'admin' ? 'text-[#145B36]' : 'text-[#526058]'
               }`}
             >
-              <Layers className="w-5 h-5" />
+              <Shield className="w-5 h-5" />
+              <span>الإدارة</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('review')}
+              aria-current={effectiveView === 'review' ? 'page' : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
+                effectiveView === 'review' ? 'text-[#145B36]' : 'text-[#526058]'
+              }`}
+            >
+              <ClipboardCheck className="w-5 h-5" />
+              <span>التصحيح</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('lessons')}
+              aria-current={effectiveView === 'lessons' ? 'page' : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
+                effectiveView === 'lessons' ? 'text-[#145B36]' : 'text-[#526058]'
+              }`}
+            >
+              <BookOpen className="w-5 h-5" />
               <span>الدروس</span>
             </button>
             <button
               type="button"
-              onClick={() => setActiveView('announcements')}
-              className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold shrink-0 ${
-                effectiveView === 'announcements'
-                  ? 'text-[#0F5132]'
-                  : 'text-slate-500'
+              onClick={() => navigateTo('profile')}
+              aria-current={effectiveView === 'profile' ? 'page' : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
+                effectiveView === 'profile' ? 'text-[#145B36]' : 'text-[#526058]'
               }`}
             >
-              <Megaphone className="w-5 h-5" />
-              <span>التنويهات</span>
+              <UserCircle2 className="w-5 h-5" />
+              <span>حسابي</span>
+            </button>
+          </>
+        ) : profile && canReview ? (
+          <>
+            <button
+              type="button"
+              onClick={() => navigateTo('review')}
+              aria-current={effectiveView === 'review' ? 'page' : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
+                effectiveView === 'review' ? 'text-[#145B36]' : 'text-[#526058]'
+              }`}
+            >
+              <ClipboardCheck className="w-5 h-5" />
+              <span>التصحيح</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('lessons')}
+              aria-current={effectiveView === 'lessons' ? 'page' : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
+                effectiveView === 'lessons' ? 'text-[#145B36]' : 'text-[#526058]'
+              }`}
+            >
+              <BookOpen className="w-5 h-5" />
+              <span>الدروس</span>
+            </button>
+            {isTeacher && (
+              <button
+                type="button"
+                onClick={() => navigateTo('curriculum')}
+                aria-current={
+                  effectiveView === 'curriculum' ? 'page' : undefined
+                }
+                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
+                  effectiveView === 'curriculum'
+                    ? 'text-[#145B36]'
+                    : 'text-[#526058]'
+                }`}
+              >
+                <Layers className="w-5 h-5" />
+                <span>المنهج</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => navigateTo('profile')}
+              aria-current={effectiveView === 'profile' ? 'page' : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
+                effectiveView === 'profile' ? 'text-[#145B36]' : 'text-[#526058]'
+              }`}
+            >
+              <UserCircle2 className="w-5 h-5" />
+              <span>حسابي</span>
+            </button>
+          </>
+        ) : profile ? (
+          <>
+            <button
+              type="button"
+              onClick={() => navigateTo('lessons')}
+              aria-current={effectiveView === 'lessons' ? 'page' : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
+                effectiveView === 'lessons' ? 'text-[#145B36]' : 'text-[#526058]'
+              }`}
+            >
+              <BookOpen className="w-5 h-5" />
+              <span>الدروس</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('assignments')}
+              aria-current={
+                effectiveView === 'assignments' ? 'page' : undefined
+              }
+              className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
+                effectiveView === 'assignments'
+                  ? 'text-[#145B36]'
+                  : 'text-[#526058]'
+              }`}
+            >
+              <Mic className="w-5 h-5" />
+              <span>الواجبات</span>
+              {requiredAssignmentsCount > 0 && (
+                <span className="absolute top-1 left-1/2 -translate-x-5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C62828] text-white text-[10px] font-extrabold flex items-center justify-center">
+                  {requiredAssignmentsCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('corrections')}
+              aria-current={
+                effectiveView === 'corrections' ? 'page' : undefined
+              }
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
+                effectiveView === 'corrections'
+                  ? 'text-[#145B36]'
+                  : 'text-[#526058]'
+              }`}
+            >
+              <ClipboardCheck className="w-5 h-5" />
+              <span>تصحيحاتي</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('profile')}
+              aria-current={effectiveView === 'profile' ? 'page' : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
+                effectiveView === 'profile' ? 'text-[#145B36]' : 'text-[#526058]'
+              }`}
+            >
+              <UserCircle2 className="w-5 h-5" />
+              <span>حسابي</span>
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => navigateTo('lessons')}
+              aria-current={effectiveView === 'lessons' ? 'page' : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
+                effectiveView === 'lessons' ? 'text-[#145B36]' : 'text-[#526058]'
+              }`}
+            >
+              <BookOpen className="w-5 h-5" />
+              <span>الدروس</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('assignments')}
+              aria-current={
+                effectiveView === 'assignments' ? 'page' : undefined
+              }
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
+                effectiveView === 'assignments'
+                  ? 'text-[#145B36]'
+                  : 'text-[#526058]'
+              }`}
+            >
+              <Mic className="w-5 h-5" />
+              <span>الواجبات</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openAuth('login')}
+              className="flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold text-[#145B36]"
+            >
+              <LogIn className="w-5 h-5" />
+              <span>دخول</span>
             </button>
           </>
         )}
-
-        {isAdmin && (
-          <button
-            type="button"
-            onClick={() => setActiveView('admin')}
-            className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold shrink-0 ${
-              effectiveView === 'admin' ? 'text-[#0F5132]' : 'text-slate-500'
-            }`}
-          >
-            <Shield className="w-5 h-5" />
-            <span>الإدارة</span>
-          </button>
-        )}
       </nav>
+
+      {/* Unsaved Recording Navigation Guard */}
+      <ConfirmDialog
+        isOpen={Boolean(pendingNavAction)}
+        title="لديك تسجيل صوتي غير محفوظ"
+        description="إذا انتقلت إلى صفحة أخرى الآن، فستفقد التسجيل الصوتي الحالي قبل إرساله. هل ترغب في المغادرة؟"
+        confirmLabel="نعم، مغادرة وتجاهل"
+        cancelLabel="البقاء وإكمال التسجيل"
+        variant="warning"
+        onConfirm={() => {
+          const fn = pendingNavAction
+          setPendingNavAction(null)
+          setIsRecordingDirty(false)
+          fn?.()
+        }}
+        onCancel={() => setPendingNavAction(null)}
+      />
 
       <SharePlatformModal
         isOpen={shareModalOpen}

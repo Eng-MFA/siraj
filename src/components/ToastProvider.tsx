@@ -52,14 +52,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 z-50 flex flex-col gap-2 max-w-md pointer-events-none"
+        className="fixed bottom-22 md:bottom-5 left-4 right-4 sm:left-auto sm:right-6 z-50 flex flex-col gap-2 max-w-md pointer-events-none"
       >
         {toasts.map((t) => {
           const styles: Record<ToastType, string> = {
-            success: 'bg-[#0F5132] text-white border-[#C59B27]/60',
-            error: 'bg-rose-800 text-white border-rose-400/50',
-            warning: 'bg-amber-700 text-white border-amber-300/60',
-            info: 'bg-slate-800 text-white border-slate-500/40',
+            success: 'bg-[#145B36] text-white border-[#C6A334]/60',
+            error: 'bg-[#A61E1E] text-white border-rose-300/60',
+            warning: 'bg-[#9A5B0B] text-white border-amber-300/60',
+            info: 'bg-[#202B24] text-white border-slate-400/40',
           }
           const Icon =
             t.type === 'success'
@@ -69,10 +69,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 : t.type === 'warning'
                   ? AlertTriangle
                   : Info
+          const isUrgent = t.type === 'error' || t.type === 'warning'
 
           return (
             <div
               key={t.id}
+              role={isUrgent ? 'alert' : 'status'}
               className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl border shadow-lg text-sm font-medium transition-all ${styles[t.type]}`}
             >
               <Icon className="w-5 h-5 shrink-0" />
