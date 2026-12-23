@@ -18,7 +18,6 @@ import {
   PlayCircle,
   Search,
   Sparkles,
-  X,
 } from 'lucide-react'
 import type {
   Chapter,
@@ -44,6 +43,7 @@ import { AnnouncementsBanner } from './AnnouncementsBanner'
 import { DualMediaPlayer } from './DualMediaPlayer'
 import { useToast } from './ToastProvider'
 import { EmptyState, PageHeader, ProgressBar, StatusBadge } from './ui/Primitives'
+import { SearchFilterBar } from './ui/SearchFilterBar'
 
 interface LessonViewProps {
   chapters: Chapter[]
@@ -362,62 +362,59 @@ export function LessonView({
             }
           />
 
-          {/* Search & Filter Toolbar */}
+          {/* Compact Search & Collapsible Filter Bar */}
           {educationalLessons.length > 0 && (
-            <div className="bg-white rounded-2xl border border-[#E5E2D9] p-3.5 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="relative flex-1 md:max-w-md">
-                <Search className="w-4 h-4 text-[#526058] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="ابحث عن درس بالعنوان أو الموضوع..."
-                  aria-label="ابحث في الدروس"
-                  className="w-full pr-10 pl-10 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] bg-[#F8F7F3]/60 focus:bg-white focus:border-[#145B36] outline-none text-sm text-[#202B24]"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    aria-label="مسح البحث"
-                    className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-[#526058] hover:bg-slate-200 cursor-pointer"
+            <SearchFilterBar
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              searchPlaceholder="ابحث عن درس بالعنوان أو الموضوع..."
+              searchAriaLabel="ابحث في الدروس"
+              activeFilterCount={
+                isShowingLessonGrid && statusFilter !== 'all' ? 1 : 0
+              }
+              activeFilterLabel={
+                statusFilter === 'not_started'
+                  ? 'لم يبدأ'
+                  : statusFilter === 'in_progress'
+                    ? 'قيد المشاهدة'
+                    : statusFilter === 'completed'
+                      ? 'مكتمل'
+                      : undefined
+              }
+              onClearFilters={() => setStatusFilter('all')}
+              filterContent={
+                isShowingLessonGrid ? (
+                  <div
+                    role="group"
+                    aria-label="تصفية الدروس حسب حالة المشاهدة"
+                    className="flex flex-wrap items-center gap-1.5"
                   >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-
-              {isShowingLessonGrid && (
-                <div
-                  role="group"
-                  aria-label="تصفية الدروس حسب حالة المشاهدة"
-                  className="flex flex-wrap items-center gap-1.5"
-                >
-                  {(
-                    [
-                      { key: 'all', label: 'الكل' },
-                      { key: 'not_started', label: 'لم يبدأ' },
-                      { key: 'in_progress', label: 'قيد المشاهدة' },
-                      { key: 'completed', label: 'مكتمل' },
-                    ] as const
-                  ).map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      aria-pressed={statusFilter === item.key}
-                      onClick={() => setStatusFilter(item.key)}
-                      className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs sm:text-sm font-bold border transition-colors cursor-pointer ${
-                        statusFilter === item.key
-                          ? 'bg-[#145B36] text-white border-[#145B36]'
-                          : 'bg-[#F8F7F3] text-[#202B24] border-[#E5E2D9] hover:border-[#C6A334]'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+                    {(
+                      [
+                        { key: 'all', label: 'الكل' },
+                        { key: 'not_started', label: 'لم يبدأ' },
+                        { key: 'in_progress', label: 'قيد المشاهدة' },
+                        { key: 'completed', label: 'مكتمل' },
+                      ] as const
+                    ).map((item) => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        aria-pressed={statusFilter === item.key}
+                        onClick={() => setStatusFilter(item.key)}
+                        className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs sm:text-sm font-bold border transition-colors cursor-pointer ${
+                          statusFilter === item.key
+                            ? 'bg-[#145B36] text-white border-[#145B36]'
+                            : 'bg-[#F8F7F3] text-[#202B24] border-[#E5E2D9] hover:border-[#C6A334]'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : undefined
+              }
+            />
           )}
         </div>
       )}
@@ -859,6 +856,7 @@ export function LessonView({
                 lessonProgressMap[activeLesson.id]?.completed ?? false
               }
               isLoggedIn={Boolean(currentUser)}
+              allowSpeedControl={isStaff}
               onProgressChange={(pct, done) => {
                 if (currentUser) {
                   void onSaveLessonProgress(activeLesson.id, pct, done)

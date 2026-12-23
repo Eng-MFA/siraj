@@ -10,6 +10,7 @@ interface DualMediaPlayerProps {
   initialProgress?: number
   initialCompleted?: boolean
   isLoggedIn?: boolean
+  allowSpeedControl?: boolean
   onProgressChange?: (percent: number, completed: boolean) => void
 }
 
@@ -21,6 +22,7 @@ export function DualMediaPlayer({
   initialProgress = 0,
   initialCompleted = false,
   isLoggedIn = true,
+  allowSpeedControl = false,
   onProgressChange,
 }: DualMediaPlayerProps) {
   const hasVideo = Boolean(videoUrl?.trim())
@@ -291,8 +293,14 @@ export function DualMediaPlayer({
               ref={videoRef}
               src={videoUrl ?? undefined}
               controls
+              controlsList={!allowSpeedControl ? 'noplaybackrate' : undefined}
               preload="none"
               playsInline
+              onRateChange={(e) => {
+                if (!allowSpeedControl && e.currentTarget.playbackRate !== 1) {
+                  e.currentTarget.playbackRate = 1
+                }
+              }}
               onLoadedMetadata={(e) => applyPendingSeek(e.currentTarget)}
               onSeeking={() => {
                 lastMediaTimeRef.current = null
@@ -344,7 +352,13 @@ export function DualMediaPlayer({
               ref={audioRef}
               src={audioUrl ?? undefined}
               controls
+              controlsList={!allowSpeedControl ? 'noplaybackrate' : undefined}
               preload="none"
+              onRateChange={(e) => {
+                if (!allowSpeedControl && e.currentTarget.playbackRate !== 1) {
+                  e.currentTarget.playbackRate = 1
+                }
+              }}
               onLoadedMetadata={(e) => applyPendingSeek(e.currentTarget)}
               onSeeking={() => {
                 lastMediaTimeRef.current = null

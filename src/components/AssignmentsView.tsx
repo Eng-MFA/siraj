@@ -17,7 +17,6 @@ import {
   Paperclip,
   Search,
   Send,
-  X,
 } from 'lucide-react'
 import { supabase, uploadAudioBlob } from '../lib/supabase'
 import type {
@@ -44,6 +43,7 @@ import { renderTajweedQuranText } from '../utils/tajweedHighlighter'
 import { useToast } from './ToastProvider'
 import { ConfirmDialog } from './ui/ConfirmDialog'
 import { EmptyState, PageHeader, StatCard, StatusBadge } from './ui/Primitives'
+import { SearchFilterBar } from './ui/SearchFilterBar'
 import { VoiceRecorder } from './VoiceRecorder'
 import { WaveformPlayer } from './WaveformPlayer'
 
@@ -523,7 +523,9 @@ export function AssignmentsView({
                 </h2>
                 {unlocked && (
                   <p className="text-xs sm:text-sm text-[#526058]">
-                    يمكنك إبطاء السرعة (0.75x) أو إعادة التشغيل أثناء متابعة الآيات بالأسفل.
+                    {isStaff
+                      ? 'يمكنك التحكم في سرعة التشغيل أو إعادة التشغيل أثناء متابعة الآيات بالأسفل.'
+                      : 'يمكنك الاستماع وإعادة التشغيل أثناء متابعة الآيات بالأسفل.'}
                   </p>
                 )}
               </div>
@@ -532,7 +534,7 @@ export function AssignmentsView({
                 <WaveformPlayer
                   audioSource={activeLesson.audio_url}
                   label="المقطع الصوتي النموذجي للواجب"
-                  allowSpeedControl
+                  allowSpeedControl={isStaff}
                   height={56}
                 />
               ) : (
@@ -697,7 +699,7 @@ export function AssignmentsView({
                             audioSource={sub.audio_url}
                             label="تسجيلك المرسل"
                             comments={sub.timestamp_comments ?? []}
-                            allowSpeedControl
+                            allowSpeedControl={isStaff}
                           />
                         )}
                         {sub.teacher_audio_url && (
@@ -798,69 +800,66 @@ export function AssignmentsView({
         />
       </div>
 
-      {/* Search & Category Tabs */}
-      <div className="bg-white rounded-2xl border border-[#E5E2D9] p-3.5 sm:p-4 space-y-3">
-        <div className="relative max-w-md">
-          <Search className="w-4 h-4 text-[#526058] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="ابحث باسم الواجب أو الدرس أو الباب..."
-            aria-label="ابحث في الواجبات"
-            className="w-full pr-10 pl-10 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] bg-[#F8F7F3]/60 focus:bg-white focus:border-[#145B36] outline-none text-sm text-[#202B24]"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="مسح البحث"
-              className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-[#526058] hover:bg-slate-200 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
-
-        <div
-          role="group"
-          aria-label="تصنيف الواجبات"
-          className="flex flex-wrap gap-2"
-        >
-          {(
-            [
-              { key: 'all', label: `الكل (${stats.total})` },
-              { key: 'required', label: `الواجبات المطلوبة (${stats.required})` },
-              {
-                key: 'submitted',
-                label: `التي تم تسليمها (${stats.submitted})`,
-              },
-              {
-                key: 'pending_review',
-                label: `قيد التصحيح (${stats.pendingReview})`,
-              },
-              {
-                key: 'corrected',
-                label: `التي تم تصحيحها (${stats.corrected})`,
-              },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              aria-pressed={filter === item.key}
-              onClick={() => setFilter(item.key)}
-              className={`px-3.5 py-2 min-h-[42px] rounded-xl text-xs sm:text-sm font-bold border transition-colors cursor-pointer ${
-                filter === item.key
-                  ? 'bg-[#145B36] text-white border-[#145B36]'
-                  : 'bg-[#F8F7F3] text-[#202B24] border-[#E5E2D9] hover:border-[#C6A334]'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      {/* Compact Search & Collapsible Filter Bar */}
+      <SearchFilterBar
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchPlaceholder="ابحث باسم الواجب أو الباب..."
+        searchAriaLabel="ابحث في الواجبات"
+        activeFilterCount={filter !== 'all' ? 1 : 0}
+        activeFilterLabel={
+          filter === 'required'
+            ? 'الواجبات المطلوبة'
+            : filter === 'submitted'
+              ? 'التي تم تسليمها'
+              : filter === 'pending_review'
+                ? 'قيد التصحيح'
+                : filter === 'corrected'
+                  ? 'التي تم تصحيحها'
+                  : undefined
+        }
+        onClearFilters={() => setFilter('all')}
+        filterContent={
+          <div
+            role="group"
+            aria-label="تصنيف الواجبات"
+            className="flex flex-wrap gap-2"
+          >
+            {(
+              [
+                { key: 'all', label: `الكل (${stats.total})` },
+                { key: 'required', label: `الواجبات المطلوبة (${stats.required})` },
+                {
+                  key: 'submitted',
+                  label: `التي تم تسليمها (${stats.submitted})`,
+                },
+                {
+                  key: 'pending_review',
+                  label: `قيد التصحيح (${stats.pendingReview})`,
+                },
+                {
+                  key: 'corrected',
+                  label: `التي تم تصحيحها (${stats.corrected})`,
+                },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                aria-pressed={filter === item.key}
+                onClick={() => setFilter(item.key)}
+                className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs sm:text-sm font-bold border transition-colors cursor-pointer ${
+                  filter === item.key
+                    ? 'bg-[#145B36] text-white border-[#145B36]'
+                    : 'bg-[#F8F7F3] text-[#202B24] border-[#E5E2D9] hover:border-[#C6A334]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        }
+      />
 
       {/* Assignments Task Cards */}
       {assignmentLessons.length === 0 ? (
@@ -910,13 +909,27 @@ export function AssignmentsView({
               prereq.missingLessons.length
             )
 
+            const openAssignment = () => {
+              setJustSubmittedLessonId(null)
+              setSelectedLessonId(lesson.id)
+            }
+
             return (
               <article
                 key={lesson.id}
-                className={`bg-white rounded-3xl border shadow-2xs p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-all ${
+                role="button"
+                tabIndex={0}
+                onClick={openAssignment}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    openAssignment()
+                  }
+                }}
+                className={`group bg-white rounded-3xl border-[1.5px] shadow-xs p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#145B36] focus-visible:ring-offset-2 ${
                   unlocked
-                    ? 'border-[#E5E2D9] hover:border-[#145B36]'
-                    : 'border-[#E5E2D9] bg-[#F8F7F3]/50'
+                    ? 'border-[#145B36]/20 hover:border-[#145B36]/60 hover:shadow-md'
+                    : 'border-[#C6A334]/35 bg-[#F8F7F3]/70 hover:border-[#C6A334]/75 hover:shadow-sm'
                 }`}
               >
                 <div className="space-y-2.5 flex-1 min-w-0">
@@ -977,7 +990,10 @@ export function AssignmentsView({
                             <button
                               key={rl.id}
                               type="button"
-                              onClick={() => onOpenLesson(rl.id)}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onOpenLesson(rl.id)
+                              }}
                               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
                                 done
                                   ? 'bg-emerald-50 border-emerald-300 text-[#145B36]'
@@ -1022,9 +1038,9 @@ export function AssignmentsView({
                   {unlocked ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        setJustSubmittedLessonId(null)
-                        setSelectedLessonId(lesson.id)
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        openAssignment()
                       }}
                       className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[46px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
                         meta.key === 'new' || meta.key === 'needs_revision'
@@ -1040,7 +1056,10 @@ export function AssignmentsView({
                       {prereq.missingLessons[0] && (
                         <button
                           type="button"
-                          onClick={() => onOpenLesson(prereq.missingLessons[0].id)}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onOpenLesson(prereq.missingLessons[0].id)
+                          }}
                           className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[46px] rounded-xl bg-[#145B36] text-white text-xs sm:text-sm font-bold hover:bg-[#1D7548] cursor-pointer"
                         >
                           <BookOpen className="w-4 h-4 text-[#FDE68A]" />
@@ -1049,9 +1068,9 @@ export function AssignmentsView({
                       )}
                       <button
                         type="button"
-                        onClick={() => {
-                          setJustSubmittedLessonId(null)
-                          setSelectedLessonId(lesson.id)
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          openAssignment()
                         }}
                         className="inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100 cursor-pointer"
                       >

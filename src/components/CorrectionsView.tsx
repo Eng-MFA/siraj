@@ -9,7 +9,6 @@ import {
   RotateCcw,
   Search,
   Sparkles,
-  X,
 } from 'lucide-react'
 import type { Profile, StudentGrade, Submission } from '../types/database'
 import {
@@ -20,6 +19,7 @@ import {
   STATUS_META,
 } from '../utils/formatters'
 import { EmptyState, PageHeader, StatCard, StatusBadge } from './ui/Primitives'
+import { SearchFilterBar } from './ui/SearchFilterBar'
 import { WaveformPlayer } from './WaveformPlayer'
 
 interface CorrectionsViewProps {
@@ -41,6 +41,10 @@ export function CorrectionsView({
 }: CorrectionsViewProps) {
   const [filter, setFilter] = useState<CorrectionFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
+  const isStaff =
+    currentUser.role === 'teacher' ||
+    currentUser.role === 'supervisor' ||
+    currentUser.role === 'admin'
   const [seekRequests, setSeekRequests] = useState<
     Record<string, { time: number; nonce: number }>
   >({})
@@ -246,56 +250,51 @@ export function CorrectionsView({
         )}
       </section>
 
-      {/* Search & Filter for Submissions */}
+      {/* Compact Search & Collapsible Filter Bar */}
       {submissions.length > 0 && (
-        <div className="bg-white rounded-2xl border border-[#E5E2D9] p-3.5 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="relative flex-1 md:max-w-md">
-            <Search className="w-4 h-4 text-[#526058] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ابحث باسم الواجب أو اسم الشيخ..."
-              aria-label="ابحث في تصحيحاتي"
-              className="w-full pr-10 pl-10 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] bg-[#F8F7F3]/60 focus:bg-white focus:border-[#145B36] outline-none text-sm"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="مسح البحث"
-                className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-[#526058] hover:bg-slate-200 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                { key: 'all', label: 'الكل' },
-                { key: 'approved', label: 'تم التصحيح' },
-                { key: 'pending', label: 'قيد التصحيح' },
-                { key: 'needs_revision', label: 'يحتاج إعادة' },
-              ] as const
-            ).map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                aria-pressed={filter === item.key}
-                onClick={() => setFilter(item.key)}
-                className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs sm:text-sm font-bold border transition-colors cursor-pointer ${
-                  filter === item.key
-                    ? 'bg-[#145B36] text-white border-[#145B36]'
-                    : 'bg-[#F8F7F3] text-[#202B24] border-[#E5E2D9] hover:border-[#C6A334]'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </div>
+        <SearchFilterBar
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder="ابحث باسم الواجب أو اسم الشيخ..."
+          searchAriaLabel="ابحث في تصحيحاتي"
+          activeFilterCount={filter !== 'all' ? 1 : 0}
+          activeFilterLabel={
+            filter === 'approved'
+              ? 'تم التصحيح'
+              : filter === 'pending'
+                ? 'قيد التصحيح'
+                : filter === 'needs_revision'
+                  ? 'يحتاج إعادة'
+                  : undefined
+          }
+          onClearFilters={() => setFilter('all')}
+          filterContent={
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { key: 'all', label: 'الكل' },
+                  { key: 'approved', label: 'تم التصحيح' },
+                  { key: 'pending', label: 'قيد التصحيح' },
+                  { key: 'needs_revision', label: 'يحتاج إعادة' },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  aria-pressed={filter === item.key}
+                  onClick={() => setFilter(item.key)}
+                  className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs sm:text-sm font-bold border transition-colors cursor-pointer ${
+                    filter === item.key
+                      ? 'bg-[#145B36] text-white border-[#145B36]'
+                      : 'bg-[#F8F7F3] text-[#202B24] border-[#E5E2D9] hover:border-[#C6A334]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          }
+        />
       )}
 
       {/* Submissions & Feedback Cards */}
@@ -405,7 +404,7 @@ export function CorrectionsView({
                           label="تسجيل تلاوتك"
                           comments={sub.timestamp_comments ?? []}
                           externalSeekRequest={seekRequests[sub.id] ?? null}
-                          allowSpeedControl
+                          allowSpeedControl={isStaff}
                         />
                       )}
 

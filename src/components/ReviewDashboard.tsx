@@ -28,7 +28,6 @@ import {
   Unlock,
   UserCheck,
   UserX,
-  X,
 } from 'lucide-react'
 import {
   removeRecitationFiles,
@@ -59,6 +58,7 @@ import {
 import { useToast } from './ToastProvider'
 import { ConfirmDialog } from './ui/ConfirmDialog'
 import { EmptyState, PageHeader, StatCard, StatusBadge } from './ui/Primitives'
+import { SearchFilterBar } from './ui/SearchFilterBar'
 import { VoiceRecorder } from './VoiceRecorder'
 import { WaveformPlayer } from './WaveformPlayer'
 
@@ -1539,88 +1539,99 @@ export function ReviewDashboard({
       {section === 'all_queue' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-5 bg-white rounded-3xl border border-[#E5E2D9] shadow-2xs p-4 sm:p-5 space-y-4 h-fit">
-            <div className="space-y-3">
-              <div className="relative">
-                <Search className="w-4 h-4 text-[#526058] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  value={queueSearch}
-                  onChange={(e) => {
-                    setQueueSearch(e.target.value)
-                    setQueuePage(1)
-                  }}
-                  placeholder="ابحث باسم الطالب أو رقم الموبايل أو الواجب..."
-                  aria-label="ابحث في الواجبات المرسلة"
-                  className="w-full pr-10 pl-9 py-2.5 min-h-[44px] rounded-xl border border-[#CFCBC0] focus:border-[#145B36] outline-none text-sm"
-                />
-                {queueSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setQueueSearch('')}
-                    aria-label="مسح البحث"
-                    className="absolute left-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-[#526058] hover:bg-slate-200"
+            <SearchFilterBar
+              embedded
+              searchQuery={queueSearch}
+              onSearchChange={(val) => {
+                setQueueSearch(val)
+                setQueuePage(1)
+              }}
+              searchPlaceholder="ابحث باسم الطالب أو الموبايل أو الواجب..."
+              searchAriaLabel="ابحث في الواجبات المرسلة"
+              activeFilterCount={
+                (queueStatusFilter !== 'all' ? 1 : 0) +
+                (queueLessonFilter !== 'all' ? 1 : 0) +
+                (queueSort !== 'oldest' ? 1 : 0)
+              }
+              activeFilterLabel={
+                queueStatusFilter === 'pending'
+                  ? 'بانتظار التصحيح'
+                  : queueStatusFilter === 'approved'
+                    ? 'تم التصحيح'
+                    : queueStatusFilter === 'needs_revision'
+                      ? 'يحتاج إعادة'
+                      : queueLessonFilter !== 'all'
+                        ? 'مصفّى حسب الواجب'
+                        : queueSort === 'newest'
+                          ? 'الأحدث أولاً'
+                          : undefined
+              }
+              onClearFilters={() => {
+                setQueueStatusFilter('all')
+                setQueueLessonFilter('all')
+                setQueueSort('oldest')
+                setQueuePage(1)
+              }}
+              filterContent={
+                <div className="space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      value={queueStatusFilter}
+                      aria-label="تصفية حسب حالة التصحيح"
+                      onChange={(e) => {
+                        setQueueStatusFilter(
+                          e.target.value as typeof queueStatusFilter
+                        )
+                        setQueuePage(1)
+                      }}
+                      className="px-3 py-2 min-h-[42px] rounded-xl border border-[#CFCBC0] bg-[#F8F7F3] text-xs sm:text-sm font-bold"
+                    >
+                      <option value="all">كل الحالات</option>
+                      <option value="pending">بانتظار التصحيح</option>
+                      <option value="approved">تم التصحيح (معتمد)</option>
+                      <option value="needs_revision">يحتاج إعادة تسليم</option>
+                    </select>
+
+                    <select
+                      value={queueSort}
+                      aria-label="ترتيب حسب تاريخ الإرسال"
+                      onChange={(e) =>
+                        setQueueSort(e.target.value as 'oldest' | 'newest')
+                      }
+                      className="px-3 py-2 min-h-[42px] rounded-xl border border-[#CFCBC0] bg-[#F8F7F3] text-xs sm:text-sm font-bold"
+                    >
+                      <option value="oldest">الأقدم أولاً (أولوية)</option>
+                      <option value="newest">الأحدث أولاً</option>
+                    </select>
+                  </div>
+
+                  <select
+                    value={queueLessonFilter}
+                    aria-label="تصفية حسب الواجب أو الدرس"
+                    onChange={(e) => {
+                      setQueueLessonFilter(e.target.value)
+                      setQueuePage(1)
+                    }}
+                    className="w-full px-3 py-2 min-h-[42px] rounded-xl border border-[#CFCBC0] bg-[#F8F7F3] text-xs sm:text-sm font-bold"
                   >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <select
-                  value={queueStatusFilter}
-                  aria-label="تصفية حسب حالة التصحيح"
-                  onChange={(e) => {
-                    setQueueStatusFilter(
-                      e.target.value as typeof queueStatusFilter
-                    )
-                    setQueuePage(1)
-                  }}
-                  className="px-3 py-2 min-h-[42px] rounded-xl border border-[#CFCBC0] bg-[#F8F7F3] text-xs sm:text-sm font-bold"
-                >
-                  <option value="all">كل الحالات</option>
-                  <option value="pending">بانتظار التصحيح</option>
-                  <option value="approved">تم التصحيح (معتمد)</option>
-                  <option value="needs_revision">يحتاج إعادة تسليم</option>
-                </select>
-
-                <select
-                  value={queueSort}
-                  aria-label="ترتيب حسب تاريخ الإرسال"
-                  onChange={(e) =>
-                    setQueueSort(e.target.value as 'oldest' | 'newest')
-                  }
-                  className="px-3 py-2 min-h-[42px] rounded-xl border border-[#CFCBC0] bg-[#F8F7F3] text-xs sm:text-sm font-bold"
-                >
-                  <option value="oldest">الأقدم أولاً (أولوية)</option>
-                  <option value="newest">الأحدث أولاً</option>
-                </select>
-              </div>
-
-              <select
-                value={queueLessonFilter}
-                aria-label="تصفية حسب الواجب أو الدرس"
-                onChange={(e) => {
-                  setQueueLessonFilter(e.target.value)
-                  setQueuePage(1)
-                }}
-                className="w-full px-3 py-2 min-h-[42px] rounded-xl border border-[#CFCBC0] bg-[#F8F7F3] text-xs sm:text-sm font-bold"
-              >
-                <option value="all">كل الواجبات والدروس</option>
-                {lessons
-                  .filter(
-                    (l) =>
-                      isAssignmentItem(l) ||
-                      l.has_assignment ||
-                      submissions.some((s) => s.lesson_id === l.id)
-                  )
-                  .map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {isAssignmentItem(l) ? 'واجب' : 'الدرس'}{' '}
-                      {l.order_index || l.level_order}: {l.title}
-                    </option>
-                  ))}
-              </select>
-            </div>
+                    <option value="all">كل الواجبات والدروس</option>
+                    {lessons
+                      .filter(
+                        (l) =>
+                          isAssignmentItem(l) ||
+                          l.has_assignment ||
+                          submissions.some((s) => s.lesson_id === l.id)
+                      )
+                      .map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {isAssignmentItem(l) ? 'واجب' : 'الدرس'}{' '}
+                          {l.order_index || l.level_order}: {l.title}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              }
+            />
 
             {isLoading ? (
               <div className="space-y-3">
