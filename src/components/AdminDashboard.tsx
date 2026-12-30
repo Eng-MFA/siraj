@@ -46,7 +46,6 @@ import {
   getGenderedRoleLabel,
   isAssignmentItem,
   isEducationalLesson,
-  ROLE_META,
   STATUS_META,
 } from '../utils/formatters'
 import { phoneToSirajEmail, validateArabPhone } from '../utils/phoneAuth'
@@ -863,7 +862,7 @@ export function AdminDashboard({
                     <option value="">-- بدون تحديد شيخ معين --</option>
                     {teachers.map((t) => (
                       <option key={t.id} value={t.id}>
-                        {t.full_name} ({ROLE_META[t.role].label})
+                        {t.full_name} ({getGenderedRoleLabel(t.role, t.gender)})
                       </option>
                     ))}
                   </select>

@@ -42,7 +42,7 @@ export function AuthModal({
   const [tab, setTab] = useState<'login' | 'register' | 'forgot'>(initialTab)
   const [firstName, setFirstName] = useState('')
   const [secondName, setSecondName] = useState('')
-  const [gender, setGender] = useState<'male' | 'female'>('male')
+  const [gender, setGender] = useState<'male' | 'female' | ''>('')
   const [phone, setPhone] = useState(() => loadRememberedPhone())
   const [password, setPassword] = useState('')
   const [rememberMe, setRememberMe] = useState(true)
@@ -115,6 +115,10 @@ export function AuthModal({
       }
       if (secondName.trim().length < 2) {
         setError('يرجى إدخال الاسم الثاني (حرفان على الأقل)')
+        return
+      }
+      if (!gender) {
+        setError('يرجى اختيار النوع (ذكر أو أنثى) قبل إنشاء الحساب')
         return
       }
     }
@@ -401,18 +405,22 @@ export function AuthModal({
                 {/* Gender Selection: Male (Sheikhs) vs Female (Female Teachers) */}
                 <div className="space-y-1.5">
                   <span className="block text-[13px] font-semibold text-[#35482A]">
-                    النوع * (لتوجيه تلاواتك للمشايخ أو المعلمات)
+                    اختر النوع * (إجباري لتوجيه تلاواتك للمشايخ أو المعلمات)
                   </span>
                   <div
                     role="radiogroup"
                     aria-label="النوع"
+                    aria-required="true"
                     className="grid grid-cols-2 gap-2"
                   >
                     <button
                       type="button"
                       role="radio"
                       aria-checked={gender === 'male'}
-                      onClick={() => setGender('male')}
+                      onClick={() => {
+                        setGender('male')
+                        if (error?.includes('النوع')) setError(null)
+                      }}
                       className={`py-2.5 px-3 min-h-[46px] rounded-[18px] border text-[14px] font-semibold transition-colors cursor-pointer ${
                         gender === 'male'
                           ? 'bg-[#35482A] text-[#F6F1E3] border-[#35482A]'
@@ -425,7 +433,10 @@ export function AuthModal({
                       type="button"
                       role="radio"
                       aria-checked={gender === 'female'}
-                      onClick={() => setGender('female')}
+                      onClick={() => {
+                        setGender('female')
+                        if (error?.includes('النوع')) setError(null)
+                      }}
                       className={`py-2.5 px-3 min-h-[46px] rounded-[18px] border text-[14px] font-semibold transition-colors cursor-pointer ${
                         gender === 'female'
                           ? 'bg-[#35482A] text-[#F6F1E3] border-[#35482A]'

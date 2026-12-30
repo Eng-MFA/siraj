@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Award, Flame, KeyRound, Loader2, Phone, Save, ShieldCheck, User } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import type { Profile } from '../types/database'
-import { ROLE_META } from '../utils/formatters'
+import { getGenderedRoleLabel } from '../utils/formatters'
 import { phoneToSirajEmail } from '../utils/phoneAuth'
 import { useToast } from './ToastProvider'
 
@@ -134,7 +134,7 @@ export function ProfilePage({ profile, onProfileUpdated }: ProfilePageProps) {
               </span>
               <span>•</span>
               <span className="px-2.5 py-0.5 rounded-full bg-white/10 font-semibold text-[#F2BE82]">
-                {ROLE_META[profile.role].label}
+                {getGenderedRoleLabel(profile.role, profile.gender)}
               </span>
             </div>
           </div>
