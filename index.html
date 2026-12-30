@@ -29,6 +29,14 @@
     <meta name="apple-mobile-web-app-title" content="سراج" />
     <link rel="icon" type="image/png" href="/siraj-logo.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <script>
+      window.__sirajDeferredInstallPrompt = null;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__sirajDeferredInstallPrompt = e;
+        window.dispatchEvent(new Event('siraj-install-ready'));
+      });
+    </script>
 
     <!-- Google Fonts: El Messiri (Headings) + IBM Plex Sans Arabic (Body) + Amiri Quran & Amiri (Quranic Script) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -39,14 +47,6 @@
     />
   </head>
   <body class="bg-[#F6F1E3] text-[#35482A] antialiased selection:bg-[#35482A]/15 selection:text-[#35482A]">
-    <script>
-      window.__sirajDeferredInstallPrompt = null;
-      window.addEventListener('beforeinstallprompt', function (e) {
-        e.preventDefault();
-        window.__sirajDeferredInstallPrompt = e;
-        window.dispatchEvent(new Event('siraj-install-ready'));
-      });
-    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

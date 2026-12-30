@@ -813,7 +813,7 @@ BEGIN
 END;
 $$;
 
--- Trigger 1B: Enforce assignment prerequisite lessons (70%+) at the database level
+-- Trigger 1B: Enforce assignment prerequisite lessons (70%+) & block re-recording approved/pending assignments
 CREATE OR REPLACE FUNCTION public.enforce_assignment_prerequisites_on_submission()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -823,9 +823,40 @@ AS $$
 DECLARE
   v_req_ids UUID[];
   v_has_incomplete BOOLEAN;
+  v_latest_status TEXT;
+  v_grade_status TEXT;
 BEGIN
   IF public.current_user_role() <> 'student' THEN
     RETURN NEW;
+  END IF;
+
+  -- Block re-recording if latest submission is already approved or still awaiting review
+  SELECT status INTO v_latest_status
+  FROM public.submissions
+  WHERE student_id = NEW.student_id
+    AND lesson_id = NEW.lesson_id
+  ORDER BY created_at DESC
+  LIMIT 1;
+
+  IF v_latest_status = 'approved' THEN
+    RAISE EXCEPTION 'تم اعتماد هذا الواجب واجتيازه بالفعل، ولا يمكن إعادة التسجيل إلا إذا طلب الشيخ إعادة التصحيح';
+  END IF;
+
+  IF v_latest_status IN ('pending', 'supervisor_checked') THEN
+    RAISE EXCEPTION 'لديك تسجيل قيد المراجعة بالفعل لهذا الواجب';
+  END IF;
+
+  -- Even if old submission audio row was deleted, preserve approved lock via student_grades
+  IF v_latest_status IS NULL THEN
+    SELECT status INTO v_grade_status
+    FROM public.student_grades
+    WHERE student_id = NEW.student_id
+      AND lesson_id = NEW.lesson_id
+    LIMIT 1;
+
+    IF v_grade_status = 'approved' THEN
+      RAISE EXCEPTION 'تم اعتماد هذا الواجب واجتيازه بالفعل، ولا يمكن إعادة التسجيل إلا إذا طلب الشيخ إعادة التصحيح';
+    END IF;
   END IF;
 
   SELECT required_lesson_ids INTO v_req_ids

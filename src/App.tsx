@@ -666,7 +666,7 @@ function SirajPlatform() {
     }`
 
   const mobileNavClass = (active: boolean) =>
-    `relative flex flex-col items-center justify-center gap-0.5 py-2 px-2 min-h-[48px] rounded-[20px] text-[13px] font-semibold transition-colors cursor-pointer ${active
+    `relative flex flex-col items-center justify-center gap-0.5 py-2 px-1 min-h-[48px] rounded-[18px] text-[11px] sm:text-[13px] font-semibold transition-colors cursor-pointer min-w-0 ${active
       ? 'bg-[#35482A] text-[#F6F1E3]'
       : 'text-[#35482A] hover:bg-[#EADFC4]/45'
     }`
@@ -1351,7 +1351,7 @@ function SirajPlatform() {
                 <span>حسابي</span>
               </button>
             </>
-          ) : profile && isTeacher && canManageCurriculum ? (
+          ) : profile && isTeacher ? (
             <>
               <button
                 type="button"
@@ -1359,17 +1359,42 @@ function SirajPlatform() {
                 aria-current={effectiveView === 'review' ? 'page' : undefined}
                 className={mobileNavClass(effectiveView === 'review')}
               >
-                <ClipboardCheck className="w-4 h-4" />
-                <span>التصحيح</span>
+                <ClipboardCheck className="w-4 h-4 shrink-0" />
+                <span className="truncate">التصحيح</span>
               </button>
+              {canManageCurriculum && (
+                <button
+                  type="button"
+                  onClick={() => navigateTo('curriculum')}
+                  aria-current={effectiveView === 'curriculum' ? 'page' : undefined}
+                  className={mobileNavClass(effectiveView === 'curriculum')}
+                >
+                  <Layers className="w-4 h-4 shrink-0" />
+                  <span className="truncate">المنهج</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => navigateTo('curriculum')}
-                aria-current={effectiveView === 'curriculum' ? 'page' : undefined}
-                className={mobileNavClass(effectiveView === 'curriculum')}
+                onClick={() => {
+                  runGuardedNav(() => {
+                    setLessonsResetKey((k) => k + 1)
+                    setActiveView('lessons')
+                    syncHash('lessons')
+                  })
+                }}
+                aria-current={
+                  effectiveView === 'lessons' ||
+                  effectiveView === 'assignments'
+                    ? 'page'
+                    : undefined
+                }
+                className={mobileNavClass(
+                  effectiveView === 'lessons' ||
+                  effectiveView === 'assignments'
+                )}
               >
-                <Layers className="w-4 h-4" />
-                <span>المنهج</span>
+                <BookOpen className="w-4 h-4 shrink-0" />
+                <span className="truncate">الأبواب</span>
               </button>
               <button
                 type="button"
@@ -1377,8 +1402,8 @@ function SirajPlatform() {
                 aria-current={effectiveView === 'profile' ? 'page' : undefined}
                 className={mobileNavClass(effectiveView === 'profile')}
               >
-                <UserCircle2 className="w-4 h-4" />
-                <span>حسابي</span>
+                <UserCircle2 className="w-4 h-4 shrink-0" />
+                <span className="truncate">حسابي</span>
               </button>
             </>
           ) : profile && canReview ? (

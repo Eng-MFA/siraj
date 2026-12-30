@@ -293,6 +293,29 @@ export function AssignmentsView({
       return
     }
 
+    const existingSub = latestSubmissionByLesson.get(activeLesson.id)
+    const existingGrade = gradeByLesson.get(activeLesson.id)
+    if (
+      existingSub?.status === 'approved' ||
+      (!existingSub && existingGrade?.status === 'approved')
+    ) {
+      showToast(
+        'تم اعتماد هذا الواجب واجتيازه بالفعل، ولا يمكن إعادة التسجيل إلا إذا طلب الشيخ إعادة التصحيح.',
+        'warning'
+      )
+      return
+    }
+    if (
+      existingSub?.status === 'pending' ||
+      existingSub?.status === 'supervisor_checked'
+    ) {
+      showToast(
+        'لديك تسجيل قيد المراجعة بالفعل لهذا الواجب، يرجى انتظار تصحيح الشيخ.',
+        'warning'
+      )
+      return
+    }
+
     try {
       const storagePath = await uploadAudioBlob(blob, 'students', currentUser.id)
       const { error } = await supabase.from('submissions').insert({
@@ -666,24 +689,26 @@ export function AssignmentsView({
                   تسجيل الدخول
                 </button>
               </div>
-            ) : latestSub && latestSub.status === 'approved' ? (
+            ) : latestSub?.status === 'approved' ||
+              (!latestSub && grade?.status === 'approved') ? (
               <div className="rounded-[18px] bg-[#F6F1E3] border border-[#9AA77C] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-start gap-3">
                   <CheckCircle2 className="w-6 h-6 text-[#35482A] shrink-0 mt-0.5" />
                   <div className="space-y-1">
                     <p className="font-bold text-[15px] text-[#35482A]">
-                      تم تسليم واعتماد هذا الواجب بنجاح
+                      تم اجتياز واعتماد هذا الواجب بنجاح
+                      {grade ? ` (الدرجة: ${grade.score}/100)` : ''}
                     </p>
                     <p className="text-[13px] sm:text-[14px] text-[#5E7040] leading-relaxed">
                       لقد تم تصحيح تلاوتك واعتمادها من قِبل الشيخ، ولا يمكن إعادة
-                      التسجيل مرة أخرى لنفس الواجب. يمكنك الاستماع للرد والملاحظات
-                      بالأسفل.
+                      التسجيل مرة أخرى لنفس الواجب إلا إذا اختار الشيخ طلب إعادة
+                      التصحيح. يمكنك مراجعة الدرجة والملاحظات في قسم تصحيحاتي.
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => onOpenCorrection(latestSub.id)}
+                  onClick={() => onOpenCorrection(latestSub?.id)}
                   className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[46px] rounded-[23px] bg-[#EADFC4] text-[#35482A] text-[14px] font-semibold hover:opacity-90 shrink-0 cursor-pointer"
                 >
                   <ClipboardCheck className="w-4 h-4" />

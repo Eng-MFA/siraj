@@ -109,8 +109,8 @@ export function usePwaInstall() {
       (typeof window !== 'undefined' && window.__sirajDeferredInstallPrompt)
   )
 
-  // Always show install button when not already running as an installed standalone app
-  const canShowInstall = !isInstalled
+  // Show install button ONLY when native 1-click install is ready (Desktop/Android) or on iOS Safari
+  const canShowInstall = !isInstalled && (hasNativePrompt || isIos)
 
   return {
     canShowInstall,
