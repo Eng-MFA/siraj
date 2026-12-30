@@ -621,6 +621,15 @@ function SirajPlatform() {
       }).length
   }, [profile, lessons, lessonProgressMap, latestSubByLesson])
 
+  const educationalLessonsCount = useMemo(
+    () => lessons.filter((l) => !isAssignmentItem(l)).length,
+    [lessons]
+  )
+  const assignmentsCount = useMemo(
+    () => lessons.filter(isAssignmentItem).length,
+    [lessons]
+  )
+
   if (!isSupabaseConfigured) {
     return <SetupGuideCard />
   }
@@ -647,15 +656,6 @@ function SirajPlatform() {
               !profile
               ? 'home'
               : activeView
-
-  const educationalLessonsCount = useMemo(
-    () => lessons.filter((l) => !isAssignmentItem(l)).length,
-    [lessons]
-  )
-  const assignmentsCount = useMemo(
-    () => lessons.filter(isAssignmentItem).length,
-    [lessons]
-  )
 
   const isGuestLanding = !profile && effectiveView === 'home'
 

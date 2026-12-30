@@ -10,11 +10,9 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   let pendingReload = false
 
   const isUserBusyWithMedia = (): boolean => {
-    const mediaEls = document.querySelectorAll<HTMLMediaElement>('video, audio')
-    for (const el of mediaEls) {
-      if (!el.paused && !el.ended) return true
-    }
-    return false
+    return Array.from(
+      document.querySelectorAll<HTMLMediaElement>('video, audio')
+    ).some((el) => !el.paused && !el.ended)
   }
 
   const safeReloadForUpdate = () => {

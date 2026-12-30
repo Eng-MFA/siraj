@@ -427,7 +427,7 @@ export function AdminDashboard({
 
   const handleToggleCurriculumPermission = async (user: Profile) => {
     if (!supabase) return
-    const nextAllowed = !Boolean(user.can_manage_curriculum)
+    const nextAllowed = !user.can_manage_curriculum
     const { error } = await supabase
       .from('profiles')
       .update({ can_manage_curriculum: nextAllowed })
