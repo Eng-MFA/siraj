@@ -109,6 +109,44 @@ export function AssignmentsView({
     return () => onRecordingDirtyChange(false)
   }, [onRecordingDirtyChange])
 
+  // Support native mobile Back button inside Assignment Details → Assignments List
+  useEffect(() => {
+    const onPopState = (e: PopStateEvent) => {
+      const st = e.state as { sirajAssignmentId?: string | null } | null
+      if (recorderDirty) {
+        setConfirmLeaveOpen(true)
+        try {
+          window.history.pushState(
+            { sirajView: 'assignments', sirajAssignmentId: selectedLessonId },
+            '',
+            '#assignments'
+          )
+        } catch {
+          // Ignore
+        }
+        return
+      }
+      setSelectedLessonId(st?.sirajAssignmentId ?? null)
+      setJustSubmittedLessonId(null)
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [recorderDirty, selectedLessonId])
+
+  const openAssignmentDetail = useCallback((lessonId: string) => {
+    setJustSubmittedLessonId(null)
+    setSelectedLessonId(lessonId)
+    try {
+      window.history.pushState(
+        { sirajView: 'assignments', sirajAssignmentId: lessonId },
+        '',
+        '#assignments'
+      )
+    } catch {
+      // Ignore history restrictions
+    }
+  }, [])
+
   const isStaff =
     currentUser?.role === 'teacher' ||
     currentUser?.role === 'supervisor' ||
@@ -978,8 +1016,7 @@ export function AssignmentsView({
             )
 
             const openAssignment = () => {
-              setJustSubmittedLessonId(null)
-              setSelectedLessonId(lesson.id)
+              openAssignmentDetail(lesson.id)
             }
 
             // Locked Assignment: Compact single-line row that opens the required lesson directly (Part 12)

@@ -116,6 +116,41 @@ export function LessonView({
     }
   }, [homeResetKey])
 
+  // Support native mobile hardware/gesture Back button: Lesson → Chapter → Chapters List
+  useEffect(() => {
+    const onPopState = (e: PopStateEvent) => {
+      const st = e.state as {
+        sirajChapterId?: string | null
+        sirajLessonId?: string | null
+      } | null
+      if (st && ('sirajChapterId' in st || 'sirajLessonId' in st)) {
+        setSelectedChapterId(st.sirajChapterId ?? null)
+        setSelectedLessonId(st.sirajLessonId ?? null)
+        setLessonTab('content')
+      } else {
+        setSelectedLessonId(null)
+        setSelectedChapterId(null)
+        setLessonTab('content')
+      }
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
+  const openChapter = useCallback((chapterId: string | null) => {
+    setSelectedChapterId(chapterId)
+    setSelectedLessonId(null)
+    try {
+      window.history.pushState(
+        { sirajView: 'lessons', sirajChapterId: chapterId, sirajLessonId: null },
+        '',
+        '#lessons'
+      )
+    } catch {
+      // Ignore history restrictions
+    }
+  }, [])
+
   const isStaff =
     currentUser?.role === 'teacher' ||
     currentUser?.role === 'supervisor' ||
@@ -285,11 +320,25 @@ export function LessonView({
       )
       return
     }
+    const targetChapterId = selectedChapterId ?? lesson.chapter_id ?? '__all__'
     if (!selectedChapterId && lesson.chapter_id) {
       setSelectedChapterId(lesson.chapter_id)
     }
     setSelectedLessonId(lesson.id)
     setLessonTab('content')
+    try {
+      window.history.pushState(
+        {
+          sirajView: 'lessons',
+          sirajChapterId: targetChapterId,
+          sirajLessonId: lesson.id,
+        },
+        '',
+        '#lessons'
+      )
+    } catch {
+      // Ignore history restrictions
+    }
     onLessonOpened?.(lesson.id)
   }
 
@@ -419,11 +468,10 @@ export function LessonView({
               role="tab"
               aria-selected={lessonTab === 'content'}
               onClick={() => setLessonTab('content')}
-              className={`py-2.5 px-3 min-h-[44px] rounded-[18px] text-[14px] font-semibold transition-colors cursor-pointer ${
-                lessonTab === 'content'
-                  ? 'bg-[#35482A] text-[#F6F1E3]'
-                  : 'text-[#35482A] hover:bg-[#EADFC4]/50'
-              }`}
+              className={`py-2.5 px-3 min-h-[44px] rounded-[18px] text-[14px] font-semibold transition-colors cursor-pointer ${lessonTab === 'content'
+                ? 'bg-[#35482A] text-[#F6F1E3]'
+                : 'text-[#35482A] hover:bg-[#EADFC4]/50'
+                }`}
             >
               محتوى الدرس
             </button>
@@ -432,20 +480,18 @@ export function LessonView({
               role="tab"
               aria-selected={lessonTab === 'assignments'}
               onClick={() => setLessonTab('assignments')}
-              className={`py-2.5 px-3 min-h-[44px] rounded-[18px] text-[14px] font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                lessonTab === 'assignments'
-                  ? 'bg-[#35482A] text-[#F6F1E3]'
-                  : 'text-[#35482A] hover:bg-[#EADFC4]/50'
-              }`}
+              className={`py-2.5 px-3 min-h-[44px] rounded-[18px] text-[14px] font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer ${lessonTab === 'assignments'
+                ? 'bg-[#35482A] text-[#F6F1E3]'
+                : 'text-[#35482A] hover:bg-[#EADFC4]/50'
+                }`}
             >
               <span>واجبات الدرس</span>
               {linkedAssignments.length > 0 && (
                 <span
-                  className={`px-2 py-0.5 rounded-full text-[13px] font-bold ${
-                    lessonTab === 'assignments'
-                      ? 'bg-[#F2BE82] text-[#35482A]'
-                      : 'bg-[#EADFC4] text-[#5A2A12]'
-                  }`}
+                  className={`px-2 py-0.5 rounded-full text-[13px] font-bold ${lessonTab === 'assignments'
+                    ? 'bg-[#F2BE82] text-[#35482A]'
+                    : 'bg-[#EADFC4] text-[#5A2A12]'
+                    }`}
                 >
                   {linkedAssignments.length}
                 </span>
@@ -677,11 +723,10 @@ export function LessonView({
             type="button"
             disabled={togglingSubId === activeChapter.id}
             onClick={() => void handleSubscribeClick(activeChapter.id)}
-            className={`inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[44px] rounded-[22px] text-[13px] font-semibold transition-opacity cursor-pointer ${
-              subscribedChapterIds.includes(activeChapter.id)
-                ? 'bg-[#EADFC4] text-[#5A2A12]'
-                : 'bg-[#35482A] text-[#F6F1E3]'
-            }`}
+            className={`inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[44px] rounded-[22px] text-[13px] font-semibold transition-opacity cursor-pointer ${subscribedChapterIds.includes(activeChapter.id)
+              ? 'bg-[#EADFC4] text-[#5A2A12]'
+              : 'bg-[#35482A] text-[#F6F1E3]'
+              }`}
           >
             {subscribedChapterIds.includes(activeChapter.id) ? (
               <>
@@ -742,11 +787,10 @@ export function LessonView({
                     type="button"
                     aria-pressed={statusFilter === item.key}
                     onClick={() => setStatusFilter(item.key)}
-                    className={`px-3.5 py-2 min-h-[40px] rounded-[20px] text-[13px] font-semibold border transition-colors cursor-pointer ${
-                      statusFilter === item.key
-                        ? 'bg-[#35482A] text-[#F6F1E3] border-[#35482A]'
-                        : 'bg-[#F6F1E3] text-[#35482A] border-[#EADFC4] hover:border-[#9AA77C]'
-                    }`}
+                    className={`px-3.5 py-2 min-h-[40px] rounded-[20px] text-[13px] font-semibold border transition-colors cursor-pointer ${statusFilter === item.key
+                      ? 'bg-[#35482A] text-[#F6F1E3] border-[#35482A]'
+                      : 'bg-[#F6F1E3] text-[#35482A] border-[#EADFC4] hover:border-[#9AA77C]'
+                      }`}
                   >
                     {item.label}
                   </button>
@@ -805,8 +849,8 @@ export function LessonView({
                     const chapterPct =
                       chapterLessonList.length > 0
                         ? Math.round(
-                            (completedCount / chapterLessonList.length) * 100
-                          )
+                          (completedCount / chapterLessonList.length) * 100
+                        )
                         : 0
                     const isSubscribed = subscribedChapterIds.includes(
                       chapter.id
@@ -817,11 +861,11 @@ export function LessonView({
                         key={chapter.id}
                         role="button"
                         tabIndex={0}
-                        onClick={() => setSelectedChapterId(chapter.id)}
+                        onClick={() => openChapter(chapter.id)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault()
-                            setSelectedChapterId(chapter.id)
+                            openChapter(chapter.id)
                           }
                         }}
                         className="bg-[#FFFDF6] rounded-[18px] border border-[#EADFC4] hover:border-[#9AA77C] p-3.5 sm:p-4 flex items-center justify-between gap-3 transition-colors cursor-pointer"
@@ -881,11 +925,10 @@ export function LessonView({
                                 ? 'مشترك في تنبيهات هذا الباب'
                                 : 'تفعيل تنبيهات الدروس الجديدة'
                             }
-                            className={`w-10 h-10 min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                              isSubscribed
-                                ? 'bg-[#F2BE82]/40 text-[#5A2A12]'
-                                : 'bg-[#F6F1E3] text-[#5E7040] hover:bg-[#EADFC4]'
-                            }`}
+                            className={`w-10 h-10 min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${isSubscribed
+                              ? 'bg-[#F2BE82]/40 text-[#5A2A12]'
+                              : 'bg-[#F6F1E3] text-[#5E7040] hover:bg-[#EADFC4]'
+                              }`}
                           >
                             {isSubscribed ? (
                               <BellRing className="w-4 h-4" />
@@ -898,7 +941,7 @@ export function LessonView({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation()
-                              setSelectedChapterId(chapter.id)
+                              openChapter(chapter.id)
                             }}
                             className="px-4 py-2 min-h-[46px] rounded-[23px] bg-[#EADFC4] text-[#35482A] text-[15px] font-semibold hover:opacity-90 cursor-pointer"
                           >
@@ -926,7 +969,7 @@ export function LessonView({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setSelectedChapterId('__all__')}
+                      onClick={() => openChapter('__all__')}
                       className="px-4 py-2 min-h-[46px] rounded-[23px] bg-[#EADFC4] text-[#35482A] text-[15px] font-semibold cursor-pointer"
                     >
                       ادخل
@@ -1010,13 +1053,12 @@ export function LessonView({
                   return (
                     <article
                       key={lesson.id}
-                      className={`bg-[#FFFDF6] rounded-[18px] border overflow-hidden transition-colors ${
-                        isExpanded
-                          ? 'border-[#5E7040]'
-                          : unlocked
-                            ? 'border-[#EADFC4]'
-                            : 'border-[#EADFC4]/80'
-                      }`}
+                      className={`bg-[#FFFDF6] rounded-[18px] border overflow-hidden transition-colors ${isExpanded
+                        ? 'border-[#5E7040]'
+                        : unlocked
+                          ? 'border-[#EADFC4]'
+                          : 'border-[#EADFC4]/80'
+                        }`}
                     >
                       {/* Compact Header Row */}
                       <div className="p-3.5 flex items-center justify-between gap-2.5">
@@ -1028,9 +1070,8 @@ export function LessonView({
                           className="flex items-center gap-2.5 flex-1 min-w-0 text-right cursor-pointer"
                         >
                           <div
-                            className={`w-10 h-10 rounded-[14px] bg-[#F6F1E3] border border-[#EADFC4] flex items-center justify-center font-bold text-[15px] shrink-0 ${
-                              unlocked ? 'text-[#35482A]' : 'text-[#5E7040]'
-                            }`}
+                            className={`w-10 h-10 rounded-[14px] bg-[#F6F1E3] border border-[#EADFC4] flex items-center justify-center font-bold text-[15px] shrink-0 ${unlocked ? 'text-[#35482A]' : 'text-[#5E7040]'
+                              }`}
                           >
                             {unlocked ? (
                               lesson.order_index || lesson.level_order
@@ -1041,9 +1082,8 @@ export function LessonView({
 
                           <div className="flex-1 min-w-0 space-y-0.5">
                             <h3
-                              className={`text-[15px] font-bold truncate ${
-                                unlocked ? 'text-[#35482A]' : 'text-[#5E7040]'
-                              }`}
+                              className={`text-[15px] font-bold truncate ${unlocked ? 'text-[#35482A]' : 'text-[#5E7040]'
+                                }`}
                             >
                               {lesson.title}
                             </h3>
@@ -1073,11 +1113,10 @@ export function LessonView({
                                 ? `إخفاء تفاصيل ${lesson.title}`
                                 : `عرض تفاصيل ${lesson.title}`
                             }
-                            className={`inline-flex items-center gap-1 px-2.5 py-2 min-h-[40px] rounded-[18px] border text-[13px] font-semibold transition-colors cursor-pointer ${
-                              isExpanded
-                                ? 'bg-[#35482A] text-[#F6F1E3] border-[#35482A]'
-                                : 'bg-[#F6F1E3] text-[#35482A] border-[#EADFC4]'
-                            }`}
+                            className={`inline-flex items-center gap-1 px-2.5 py-2 min-h-[40px] rounded-[18px] border text-[13px] font-semibold transition-colors cursor-pointer ${isExpanded
+                              ? 'bg-[#35482A] text-[#F6F1E3] border-[#35482A]'
+                              : 'bg-[#F6F1E3] text-[#35482A] border-[#EADFC4]'
+                              }`}
                           >
                             <span>التفاصيل</span>
                             {isExpanded ? (
@@ -1231,19 +1270,17 @@ export function LessonView({
                   return (
                     <article
                       key={lesson.id}
-                      className={`bg-[#FFFDF6] rounded-[18px] border overflow-hidden flex flex-col justify-between transition-all ${
-                        unlocked
-                          ? 'border-[#EADFC4] hover:border-[#5E7040]'
-                          : 'border-[#EADFC4]/70 opacity-75'
-                      }`}
+                      className={`bg-[#FFFDF6] rounded-[18px] border overflow-hidden flex flex-col justify-between transition-all ${unlocked
+                        ? 'border-[#EADFC4] hover:border-[#5E7040]'
+                        : 'border-[#EADFC4]/70 opacity-75'
+                        }`}
                     >
                       <button
                         type="button"
                         disabled={!unlocked}
                         onClick={() => handleOpenLesson(lesson)}
-                        className={`text-right flex-1 flex flex-col w-full ${
-                          unlocked ? 'cursor-pointer' : 'cursor-not-allowed'
-                        }`}
+                        className={`text-right flex-1 flex flex-col w-full ${unlocked ? 'cursor-pointer' : 'cursor-not-allowed'
+                          }`}
                       >
                         {thumbUrl ? (
                           <div className="w-full h-44 bg-[#F6F1E3] border-b border-[#EADFC4] flex items-center justify-center overflow-hidden">
@@ -1315,11 +1352,10 @@ export function LessonView({
                           type="button"
                           disabled={!unlocked}
                           onClick={() => handleOpenLesson(lesson)}
-                          className={`w-full py-2.5 min-h-[44px] rounded-[22px] text-[14px] font-semibold flex items-center justify-center gap-2 transition-opacity ${
-                            unlocked
-                              ? 'bg-[#35482A] text-[#F6F1E3] hover:opacity-95 cursor-pointer'
-                              : 'bg-[#EADFC4]/50 text-[#5E7040] cursor-not-allowed'
-                          }`}
+                          className={`w-full py-2.5 min-h-[44px] rounded-[22px] text-[14px] font-semibold flex items-center justify-center gap-2 transition-opacity ${unlocked
+                            ? 'bg-[#35482A] text-[#F6F1E3] hover:opacity-95 cursor-pointer'
+                            : 'bg-[#EADFC4]/50 text-[#5E7040] cursor-not-allowed'
+                            }`}
                         >
                           {unlocked ? (
                             <>

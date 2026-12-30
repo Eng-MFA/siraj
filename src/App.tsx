@@ -170,11 +170,15 @@ function SirajPlatform() {
     null
   )
 
-  const syncHash = useCallback((view: ActiveView) => {
+  const syncHash = useCallback((view: ActiveView, push = true) => {
     try {
       const target = view === 'home' ? '#home' : `#${view}`
       if (window.location.hash !== target) {
-        window.history.replaceState(null, '', target)
+        if (push) {
+          window.history.pushState({ sirajView: view }, '', target)
+        } else {
+          window.history.replaceState({ sirajView: view }, '', target)
+        }
       }
     } catch {
       // Ignore history restrictions
@@ -288,10 +292,10 @@ function SirajPlatform() {
       setProfile((prev) =>
         prev
           ? {
-              ...prev,
-              current_streak: data,
-              last_activity_date: new Date().toISOString().slice(0, 10),
-            }
+            ...prev,
+            current_streak: data,
+            last_activity_date: new Date().toISOString().slice(0, 10),
+          }
           : prev
       )
     }
@@ -417,12 +421,17 @@ function SirajPlatform() {
       }
     })
 
-    const onHashChange = () => setActiveView(readInitialViewFromHash())
-    window.addEventListener('hashchange', onHashChange)
+    const onHashOrPop = () => {
+      const nextView = readInitialViewFromHash()
+      setActiveView(nextView)
+    }
+    window.addEventListener('hashchange', onHashOrPop)
+    window.addEventListener('popstate', onHashOrPop)
 
     return () => {
       subscription.unsubscribe()
-      window.removeEventListener('hashchange', onHashChange)
+      window.removeEventListener('hashchange', onHashOrPop)
+      window.removeEventListener('popstate', onHashOrPop)
     }
   }, [fetchChapters, fetchLessons, loadUserSession])
 
@@ -440,7 +449,7 @@ function SirajPlatform() {
     setLessonProgressMap({})
     setSubscribedChapterIds([])
     setActiveView('home')
-    syncHash('home')
+    syncHash('home', false)
     showToast('تم تسجيل الخروج بنجاح', 'info')
   }
 
@@ -627,30 +636,28 @@ function SirajPlatform() {
     activeView === 'admin' && !isAdmin
       ? 'home'
       : (activeView === 'curriculum' || activeView === 'announcements') &&
-          !isTeacher &&
-          !isAdmin
+        !isTeacher &&
+        !isAdmin
         ? 'home'
         : activeView === 'review' && !canReview
           ? 'home'
           : (activeView === 'corrections' || activeView === 'profile') &&
-              !profile
+            !profile
             ? 'home'
             : activeView
 
   const isGuestLanding = !profile && effectiveView === 'home'
 
   const sidebarNavClass = (active: boolean) =>
-    `w-full flex items-center justify-between gap-2.5 px-4 py-3 min-h-[46px] rounded-[20px] text-[15px] font-semibold transition-colors cursor-pointer ${
-      active
-        ? 'bg-[#35482A] text-[#F6F1E3]'
-        : 'text-[#35482A] hover:bg-[#EADFC4]/60'
+    `w-full flex items-center justify-between gap-2.5 px-4 py-3 min-h-[46px] rounded-[20px] text-[15px] font-semibold transition-colors cursor-pointer ${active
+      ? 'bg-[#35482A] text-[#F6F1E3]'
+      : 'text-[#35482A] hover:bg-[#EADFC4]/60'
     }`
 
   const mobileNavClass = (active: boolean) =>
-    `relative flex flex-col items-center justify-center gap-0.5 py-2 px-2 min-h-[48px] rounded-[20px] text-[13px] font-semibold transition-colors cursor-pointer ${
-      active
-        ? 'bg-[#35482A] text-[#F6F1E3]'
-        : 'text-[#35482A] hover:bg-[#EADFC4]/45'
+    `relative flex flex-col items-center justify-center gap-0.5 py-2 px-2 min-h-[48px] rounded-[20px] text-[13px] font-semibold transition-colors cursor-pointer ${active
+      ? 'bg-[#35482A] text-[#F6F1E3]'
+      : 'text-[#35482A] hover:bg-[#EADFC4]/45'
     }`
 
   return (
@@ -850,13 +857,13 @@ function SirajPlatform() {
                     onClick={() => navigateTo('assignments')}
                     aria-current={
                       effectiveView === 'assignments' ||
-                      effectiveView === 'corrections'
+                        effectiveView === 'corrections'
                         ? 'page'
                         : undefined
                     }
                     className={sidebarNavClass(
                       effectiveView === 'assignments' ||
-                        effectiveView === 'corrections'
+                      effectiveView === 'corrections'
                     )}
                   >
                     <span className="inline-flex items-center gap-2.5">
@@ -865,12 +872,11 @@ function SirajPlatform() {
                     </span>
                     {requiredAssignmentsCount > 0 && (
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[13px] font-bold ${
-                          effectiveView === 'assignments' ||
+                        className={`px-2 py-0.5 rounded-full text-[13px] font-bold ${effectiveView === 'assignments' ||
                           effectiveView === 'corrections'
-                            ? 'bg-[#F2BE82] text-[#35482A]'
-                            : 'bg-[#EADFC4] text-[#5A2A12]'
-                        }`}
+                          ? 'bg-[#F2BE82] text-[#35482A]'
+                          : 'bg-[#EADFC4] text-[#5A2A12]'
+                          }`}
                       >
                         {requiredAssignmentsCount}
                       </span>
@@ -947,17 +953,15 @@ function SirajPlatform() {
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Clean Minimal Top Header */}
         <header
-          className={`sticky top-0 z-30 safe-header siraj-glass border-b border-[#EADFC4]/80 ${
-            !isGuestLanding ? 'lg:border-b lg:border-[#EADFC4]/60' : ''
-          }`}
+          className={`sticky top-0 z-30 safe-header siraj-glass border-b border-[#EADFC4]/80 ${!isGuestLanding ? 'lg:border-b lg:border-[#EADFC4]/60' : ''
+            }`}
         >
           <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2.5">
             <button
               type="button"
               onClick={() => navigateTo('home')}
-              className={`text-right cursor-pointer shrink-0 ${
-                !isGuestLanding ? 'lg:hidden' : ''
-              }`}
+              className={`text-right cursor-pointer shrink-0 ${!isGuestLanding ? 'lg:hidden' : ''
+                }`}
               title="العودة إلى الرئيسية"
             >
               <BrandLogo size="sm" />
@@ -1031,352 +1035,351 @@ function SirajPlatform() {
         {/* Main Content */}
         <main
           id="main-content"
-          className={`flex-1 w-full mx-auto space-y-5 ${
-            isGuestLanding
-              ? 'max-w-5xl px-4 sm:px-6 pb-8'
-              : 'max-w-5xl px-4 sm:px-6 py-5 sm:py-7'
-          }`}
+          className={`flex-1 w-full mx-auto space-y-5 ${isGuestLanding
+            ? 'max-w-5xl px-4 sm:px-6 pb-8'
+            : 'max-w-5xl px-4 sm:px-6 py-5 sm:py-7'
+            }`}
         >
           <OfflineBanner />
-        <PwaInstallBanner
-          hasNativePrompt={hasNativePrompt}
-          isIos={isIos}
-          isInstalled={isInstalled}
-          onTriggerNative={triggerInstall}
-          showIosModal={showIosModal}
-          onOpenIosModal={() => setShowIosModal(true)}
-          onCloseIosModal={() => setShowIosModal(false)}
-        />
+          <PwaInstallBanner
+            hasNativePrompt={hasNativePrompt}
+            isIos={isIos}
+            isInstalled={isInstalled}
+            onTriggerNative={triggerInstall}
+            showIosModal={showIosModal}
+            onOpenIosModal={() => setShowIosModal(true)}
+            onCloseIosModal={() => setShowIosModal(false)}
+          />
 
-        <PlatformAlertBanner refreshTrigger={platformAlertRefreshKey} />
+          <PlatformAlertBanner refreshTrigger={platformAlertRefreshKey} />
 
-        {profile && !profile.is_active ? (
-          <div
-            role="alert"
-            className="bg-white rounded-3xl border border-rose-200 p-8 text-center space-y-4 max-w-lg mx-auto"
-          >
-            <div className="w-14 h-14 mx-auto rounded-full bg-rose-50 text-[#C62828] flex items-center justify-center">
-              <ShieldAlert className="w-7 h-7" />
-            </div>
-            <h1 className="text-xl font-extrabold text-[#202B24]">
-              تم إيقاف هذا الحساب مؤقتاً
-            </h1>
-            <p className="text-sm text-[#526058]">
-              يرجى التواصل مع إدارة منصة سراج أو الشيخ المشرف لإعادة تفعيل الحساب.
-            </p>
-            <button
-              type="button"
-              onClick={() => void handleLogout()}
-              className="px-5 py-2.5 min-h-[44px] rounded-xl bg-[#202B24] text-white text-sm font-bold cursor-pointer"
+          {profile && !profile.is_active ? (
+            <div
+              role="alert"
+              className="bg-white rounded-3xl border border-rose-200 p-8 text-center space-y-4 max-w-lg mx-auto"
             >
-              تسجيل الخروج
-            </button>
-          </div>
-        ) : (
-          <Suspense fallback={<PageLoadingSkeleton />}>
-            {effectiveView === 'home' && (
-              <HomeDashboard
-                currentUser={profile}
-                chapters={chapters}
-                lessons={lessons}
-                submissions={mySubmissions}
-                grades={myGrades}
-                lessonProgressMap={lessonProgressMap}
-                announcementRefreshKey={announcementRefreshKey}
-                onNavigate={navigateTo}
-                onOpenLesson={handleOpenLessonById}
-                onOpenAssignment={handleOpenAssignmentByLessonId}
-                onOpenReviewSubmission={handleOpenReviewSubmission}
-                onOpenAdminTab={handleOpenAdminTab}
-                onOpenCurriculumMode={handleOpenCurriculumMode}
-                onOpenAuth={openAuth}
-              />
-            )}
-
-            {effectiveView === 'lessons' && (
-              <LessonView
-                chapters={chapters}
-                lessons={lessons}
-                submissions={mySubmissions}
-                lessonProgressMap={lessonProgressMap}
-                subscribedChapterIds={subscribedChapterIds}
-                currentUser={profile}
-                isLoadingLessons={isLoadingLessons}
-                announcementRefreshKey={announcementRefreshKey}
-                homeResetKey={lessonsResetKey}
-                focusedLessonId={focusedLessonId}
-                onClearFocusedLesson={() => setFocusedLessonId(null)}
-                onLessonOpened={handleLessonOpened}
-                onSaveLessonProgress={handleSaveLessonProgress}
-                onToggleChapterSubscription={handleToggleChapterSubscription}
-                onOpenAuth={openAuth}
-                onOpenAssignmentForLesson={handleOpenAssignmentByLessonId}
-                onOpenCorrectionForLesson={() => navigateTo('corrections')}
-              />
-            )}
-
-            {effectiveView === 'assignments' && (
-              <AssignmentsView
-                chapters={chapters}
-                lessons={lessons}
-                submissions={mySubmissions}
-                grades={myGrades}
-                lessonProgressMap={lessonProgressMap}
-                currentUser={profile}
-                focusedAssignmentLessonId={focusedAssignmentLessonId}
-                onClearFocusedAssignment={() =>
-                  setFocusedAssignmentLessonId(null)
-                }
-                onOpenLesson={handleOpenLessonById}
-                onOpenCorrection={() => navigateTo('corrections')}
-                onOpenAuth={openAuth}
-                onRecordingDirtyChange={setIsRecordingDirty}
-                onSubmissionCreated={async () => {
-                  await recordDailyActivity()
-                  if (profile) await fetchMySubmissions(profile.id)
-                }}
-              />
-            )}
-
-            {effectiveView === 'corrections' && profile && (
-              <CorrectionsView
-                currentUser={profile}
-                submissions={mySubmissions}
-                grades={myGrades}
-                isLoading={isLoadingSubmissions}
-                onGoToAssignments={handleOpenAssignmentByLessonId}
-              />
-            )}
-
-            {effectiveView === 'review' && profile && canReview && (
-              <ReviewDashboard
-                currentUser={profile}
-                chapters={chapters}
-                lessons={lessons}
-                focusedSubmissionId={focusedSubmissionId}
-                onClearFocusedSubmission={() => setFocusedSubmissionId(null)}
-              />
-            )}
-
-            {effectiveView === 'curriculum' &&
-              profile &&
-              (isTeacher || isAdmin) && (
-                <CurriculumManager
-                  key={curriculumInitialMode}
+              <div className="w-14 h-14 mx-auto rounded-full bg-rose-50 text-[#C62828] flex items-center justify-center">
+                <ShieldAlert className="w-7 h-7" />
+              </div>
+              <h1 className="text-xl font-extrabold text-[#202B24]">
+                تم إيقاف هذا الحساب مؤقتاً
+              </h1>
+              <p className="text-sm text-[#526058]">
+                يرجى التواصل مع إدارة منصة سراج أو الشيخ المشرف لإعادة تفعيل الحساب.
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="px-5 py-2.5 min-h-[44px] rounded-xl bg-[#202B24] text-white text-sm font-bold cursor-pointer"
+              >
+                تسجيل الخروج
+              </button>
+            </div>
+          ) : (
+            <Suspense fallback={<PageLoadingSkeleton />}>
+              {effectiveView === 'home' && (
+                <HomeDashboard
+                  currentUser={profile}
                   chapters={chapters}
                   lessons={lessons}
-                  initialMode={curriculumInitialMode}
+                  submissions={mySubmissions}
+                  grades={myGrades}
+                  lessonProgressMap={lessonProgressMap}
+                  announcementRefreshKey={announcementRefreshKey}
+                  onNavigate={navigateTo}
+                  onOpenLesson={handleOpenLessonById}
+                  onOpenAssignment={handleOpenAssignmentByLessonId}
+                  onOpenReviewSubmission={handleOpenReviewSubmission}
+                  onOpenAdminTab={handleOpenAdminTab}
+                  onOpenCurriculumMode={handleOpenCurriculumMode}
+                  onOpenAuth={openAuth}
+                />
+              )}
+
+              {effectiveView === 'lessons' && (
+                <LessonView
+                  chapters={chapters}
+                  lessons={lessons}
+                  submissions={mySubmissions}
+                  lessonProgressMap={lessonProgressMap}
+                  subscribedChapterIds={subscribedChapterIds}
+                  currentUser={profile}
+                  isLoadingLessons={isLoadingLessons}
+                  announcementRefreshKey={announcementRefreshKey}
+                  homeResetKey={lessonsResetKey}
+                  focusedLessonId={focusedLessonId}
+                  onClearFocusedLesson={() => setFocusedLessonId(null)}
+                  onLessonOpened={handleLessonOpened}
+                  onSaveLessonProgress={handleSaveLessonProgress}
+                  onToggleChapterSubscription={handleToggleChapterSubscription}
+                  onOpenAuth={openAuth}
+                  onOpenAssignmentForLesson={handleOpenAssignmentByLessonId}
+                  onOpenCorrectionForLesson={() => navigateTo('corrections')}
+                />
+              )}
+
+              {effectiveView === 'assignments' && (
+                <AssignmentsView
+                  chapters={chapters}
+                  lessons={lessons}
+                  submissions={mySubmissions}
+                  grades={myGrades}
+                  lessonProgressMap={lessonProgressMap}
+                  currentUser={profile}
+                  focusedAssignmentLessonId={focusedAssignmentLessonId}
+                  onClearFocusedAssignment={() =>
+                    setFocusedAssignmentLessonId(null)
+                  }
+                  onOpenLesson={handleOpenLessonById}
+                  onOpenCorrection={() => navigateTo('corrections')}
+                  onOpenAuth={openAuth}
+                  onRecordingDirtyChange={setIsRecordingDirty}
+                  onSubmissionCreated={async () => {
+                    await recordDailyActivity()
+                    if (profile) await fetchMySubmissions(profile.id)
+                  }}
+                />
+              )}
+
+              {effectiveView === 'corrections' && profile && (
+                <CorrectionsView
+                  currentUser={profile}
+                  submissions={mySubmissions}
+                  grades={myGrades}
+                  isLoading={isLoadingSubmissions}
+                  onGoToAssignments={handleOpenAssignmentByLessonId}
+                />
+              )}
+
+              {effectiveView === 'review' && profile && canReview && (
+                <ReviewDashboard
+                  currentUser={profile}
+                  chapters={chapters}
+                  lessons={lessons}
+                  focusedSubmissionId={focusedSubmissionId}
+                  onClearFocusedSubmission={() => setFocusedSubmissionId(null)}
+                />
+              )}
+
+              {effectiveView === 'curriculum' &&
+                profile &&
+                (isTeacher || isAdmin) && (
+                  <CurriculumManager
+                    key={curriculumInitialMode}
+                    chapters={chapters}
+                    lessons={lessons}
+                    initialMode={curriculumInitialMode}
+                    onChaptersUpdated={fetchChapters}
+                    onLessonsUpdated={fetchLessons}
+                  />
+                )}
+
+              {effectiveView === 'announcements' &&
+                profile &&
+                (isTeacher || isAdmin) && (
+                  <AnnouncementsManager
+                    currentUser={profile}
+                    onChanged={() => setAnnouncementRefreshKey((k) => k + 1)}
+                  />
+                )}
+
+              {effectiveView === 'profile' && profile && (
+                <ProfilePage
+                  profile={profile}
+                  onProfileUpdated={(updated) => setProfile(updated)}
+                />
+              )}
+
+              {effectiveView === 'admin' && profile && isAdmin && (
+                <AdminDashboard
+                  currentUser={profile}
+                  chapters={chapters}
+                  lessons={lessons}
+                  initialTab={adminInitialTab}
                   onChaptersUpdated={fetchChapters}
                   onLessonsUpdated={fetchLessons}
+                  onAnnouncementChanged={() =>
+                    setAnnouncementRefreshKey((k) => k + 1)
+                  }
+                  onPlatformAlertChanged={() =>
+                    setPlatformAlertRefreshKey((k) => k + 1)
+                  }
                 />
               )}
+            </Suspense>
+          )}
+        </main>
 
-            {effectiveView === 'announcements' &&
-              profile &&
-              (isTeacher || isAdmin) && (
-                <AnnouncementsManager
-                  currentUser={profile}
-                  onChanged={() => setAnnouncementRefreshKey((k) => k + 1)}
-                />
-              )}
-
-            {effectiveView === 'profile' && profile && (
-              <ProfilePage
-                profile={profile}
-                onProfileUpdated={(updated) => setProfile(updated)}
-              />
-            )}
-
-            {effectiveView === 'admin' && profile && isAdmin && (
-              <AdminDashboard
-                currentUser={profile}
-                chapters={chapters}
-                lessons={lessons}
-                initialTab={adminInitialTab}
-                onChaptersUpdated={fetchChapters}
-                onLessonsUpdated={fetchLessons}
-                onAnnouncementChanged={() =>
-                  setAnnouncementRefreshKey((k) => k + 1)
-                }
-                onPlatformAlertChanged={() =>
-                  setPlatformAlertRefreshKey((k) => k + 1)
-                }
-              />
-            )}
-          </Suspense>
-        )}
-      </main>
-
-      {/* Sticky Mobile Bottom Navigation (Strictly 4 items max — faithful to reference HTML) */}
-      <nav
-        aria-label="شريط التنقل السفلي"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 safe-bottom-nav siraj-glass border-t border-[#EADFC4] px-2 pt-2 grid grid-flow-col auto-cols-fr gap-1.5 shadow-[0_-2px_12px_rgba(53,72,42,0.06)]"
-      >
-        <button
-          type="button"
-          onClick={() => navigateTo('home')}
-          aria-current={effectiveView === 'home' ? 'page' : undefined}
-          className={mobileNavClass(effectiveView === 'home')}
+        {/* Sticky Mobile Bottom Navigation (Strictly 4 items max — faithful to reference HTML) */}
+        <nav
+          aria-label="شريط التنقل السفلي"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 safe-bottom-nav siraj-glass border-t border-[#EADFC4] px-2 pt-2 grid grid-flow-col auto-cols-fr gap-1.5 shadow-[0_-2px_12px_rgba(53,72,42,0.06)]"
         >
-          <Home className="w-4 h-4" />
-          <span>الرئيسية</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => navigateTo('home')}
+            aria-current={effectiveView === 'home' ? 'page' : undefined}
+            className={mobileNavClass(effectiveView === 'home')}
+          >
+            <Home className="w-4 h-4" />
+            <span>الرئيسية</span>
+          </button>
 
-        {profile && isAdmin ? (
-          <>
-            <button
-              type="button"
-              onClick={() => handleOpenAdminTab('staff')}
-              aria-current={effectiveView === 'admin' ? 'page' : undefined}
-              className={mobileNavClass(effectiveView === 'admin')}
-            >
-              <Shield className="w-4 h-4" />
-              <span>الإدارة</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('review')}
-              aria-current={effectiveView === 'review' ? 'page' : undefined}
-              className={mobileNavClass(effectiveView === 'review')}
-            >
-              <ClipboardCheck className="w-4 h-4" />
-              <span>التصحيح</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('profile')}
-              aria-current={effectiveView === 'profile' ? 'page' : undefined}
-              className={mobileNavClass(effectiveView === 'profile')}
-            >
-              <UserCircle2 className="w-4 h-4" />
-              <span>حسابي</span>
-            </button>
-          </>
-        ) : profile && isTeacher ? (
-          <>
-            <button
-              type="button"
-              onClick={() => navigateTo('review')}
-              aria-current={effectiveView === 'review' ? 'page' : undefined}
-              className={mobileNavClass(effectiveView === 'review')}
-            >
-              <ClipboardCheck className="w-4 h-4" />
-              <span>التصحيح</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('curriculum')}
-              aria-current={effectiveView === 'curriculum' ? 'page' : undefined}
-              className={mobileNavClass(effectiveView === 'curriculum')}
-            >
-              <Layers className="w-4 h-4" />
-              <span>المنهج</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('profile')}
-              aria-current={effectiveView === 'profile' ? 'page' : undefined}
-              className={mobileNavClass(effectiveView === 'profile')}
-            >
-              <UserCircle2 className="w-4 h-4" />
-              <span>حسابي</span>
-            </button>
-          </>
-        ) : profile && canReview ? (
-          <>
-            <button
-              type="button"
-              onClick={() => navigateTo('review')}
-              aria-current={effectiveView === 'review' ? 'page' : undefined}
-              className={mobileNavClass(effectiveView === 'review')}
-            >
-              <ClipboardCheck className="w-4 h-4" />
-              <span>التصحيح</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('lessons')}
-              aria-current={effectiveView === 'lessons' ? 'page' : undefined}
-              className={mobileNavClass(effectiveView === 'lessons')}
-            >
-              <BookOpen className="w-4 h-4" />
-              <span>الدروس</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('profile')}
-              aria-current={effectiveView === 'profile' ? 'page' : undefined}
-              className={mobileNavClass(effectiveView === 'profile')}
-            >
-              <UserCircle2 className="w-4 h-4" />
-              <span>حسابي</span>
-            </button>
-          </>
-        ) : profile ? (
-          <>
-            <button
-              type="button"
-              onClick={() => navigateTo('lessons')}
-              aria-current={effectiveView === 'lessons' ? 'page' : undefined}
-              className={mobileNavClass(effectiveView === 'lessons')}
-            >
-              <BookOpen className="w-4 h-4" />
-              <span>الدروس</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('assignments')}
-              aria-current={
-                effectiveView === 'assignments' ||
-                effectiveView === 'corrections'
-                  ? 'page'
-                  : undefined
-              }
-              className={mobileNavClass(
-                effectiveView === 'assignments' ||
+          {profile && isAdmin ? (
+            <>
+              <button
+                type="button"
+                onClick={() => handleOpenAdminTab('staff')}
+                aria-current={effectiveView === 'admin' ? 'page' : undefined}
+                className={mobileNavClass(effectiveView === 'admin')}
+              >
+                <Shield className="w-4 h-4" />
+                <span>الإدارة</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('review')}
+                aria-current={effectiveView === 'review' ? 'page' : undefined}
+                className={mobileNavClass(effectiveView === 'review')}
+              >
+                <ClipboardCheck className="w-4 h-4" />
+                <span>التصحيح</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('profile')}
+                aria-current={effectiveView === 'profile' ? 'page' : undefined}
+                className={mobileNavClass(effectiveView === 'profile')}
+              >
+                <UserCircle2 className="w-4 h-4" />
+                <span>حسابي</span>
+              </button>
+            </>
+          ) : profile && isTeacher ? (
+            <>
+              <button
+                type="button"
+                onClick={() => navigateTo('review')}
+                aria-current={effectiveView === 'review' ? 'page' : undefined}
+                className={mobileNavClass(effectiveView === 'review')}
+              >
+                <ClipboardCheck className="w-4 h-4" />
+                <span>التصحيح</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('curriculum')}
+                aria-current={effectiveView === 'curriculum' ? 'page' : undefined}
+                className={mobileNavClass(effectiveView === 'curriculum')}
+              >
+                <Layers className="w-4 h-4" />
+                <span>المنهج</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('profile')}
+                aria-current={effectiveView === 'profile' ? 'page' : undefined}
+                className={mobileNavClass(effectiveView === 'profile')}
+              >
+                <UserCircle2 className="w-4 h-4" />
+                <span>حسابي</span>
+              </button>
+            </>
+          ) : profile && canReview ? (
+            <>
+              <button
+                type="button"
+                onClick={() => navigateTo('review')}
+                aria-current={effectiveView === 'review' ? 'page' : undefined}
+                className={mobileNavClass(effectiveView === 'review')}
+              >
+                <ClipboardCheck className="w-4 h-4" />
+                <span>التصحيح</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('lessons')}
+                aria-current={effectiveView === 'lessons' ? 'page' : undefined}
+                className={mobileNavClass(effectiveView === 'lessons')}
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>الدروس</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('profile')}
+                aria-current={effectiveView === 'profile' ? 'page' : undefined}
+                className={mobileNavClass(effectiveView === 'profile')}
+              >
+                <UserCircle2 className="w-4 h-4" />
+                <span>حسابي</span>
+              </button>
+            </>
+          ) : profile ? (
+            <>
+              <button
+                type="button"
+                onClick={() => navigateTo('lessons')}
+                aria-current={effectiveView === 'lessons' ? 'page' : undefined}
+                className={mobileNavClass(effectiveView === 'lessons')}
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>الدروس</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('assignments')}
+                aria-current={
+                  effectiveView === 'assignments' ||
+                    effectiveView === 'corrections'
+                    ? 'page'
+                    : undefined
+                }
+                className={mobileNavClass(
+                  effectiveView === 'assignments' ||
                   effectiveView === 'corrections'
-              )}
-            >
-              <Mic className="w-4 h-4" />
-              <span>الواجبات</span>
-              {requiredAssignmentsCount > 0 && (
-                <span className="absolute top-1 left-2 min-w-[18px] h-[18px] px-1 rounded-full bg-[#F2BE82] text-[#35482A] text-[12px] font-bold flex items-center justify-center">
-                  {requiredAssignmentsCount}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('profile')}
-              aria-current={effectiveView === 'profile' ? 'page' : undefined}
-              className={mobileNavClass(effectiveView === 'profile')}
-            >
-              <UserCircle2 className="w-4 h-4" />
-              <span>حسابي</span>
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={() => navigateTo('lessons')}
-              aria-current={effectiveView === 'lessons' ? 'page' : undefined}
-              className={mobileNavClass(effectiveView === 'lessons')}
-            >
-              <BookOpen className="w-4 h-4" />
-              <span>الدروس</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => openAuth('login')}
-              className={mobileNavClass(false)}
-            >
-              <LogIn className="w-4 h-4" />
-              <span>دخول</span>
-            </button>
-          </>
-        )}
-      </nav>
+                )}
+              >
+                <Mic className="w-4 h-4" />
+                <span>الواجبات</span>
+                {requiredAssignmentsCount > 0 && (
+                  <span className="absolute top-1 left-2 min-w-[18px] h-[18px] px-1 rounded-full bg-[#F2BE82] text-[#35482A] text-[12px] font-bold flex items-center justify-center">
+                    {requiredAssignmentsCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('profile')}
+                aria-current={effectiveView === 'profile' ? 'page' : undefined}
+                className={mobileNavClass(effectiveView === 'profile')}
+              >
+                <UserCircle2 className="w-4 h-4" />
+                <span>حسابي</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => navigateTo('lessons')}
+                aria-current={effectiveView === 'lessons' ? 'page' : undefined}
+                className={mobileNavClass(effectiveView === 'lessons')}
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>الدروس</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openAuth('login')}
+                className={mobileNavClass(false)}
+              >
+                <LogIn className="w-4 h-4" />
+                <span>دخول</span>
+              </button>
+            </>
+          )}
+        </nav>
       </div>
 
       {/* Unsaved Recording Navigation Guard */}
