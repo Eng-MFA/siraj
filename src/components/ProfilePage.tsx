@@ -116,22 +116,24 @@ export function ProfilePage({ profile, onProfileUpdated }: ProfilePageProps) {
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div className="max-w-4xl mx-auto space-y-5">
       {/* Header Summary Card */}
-      <div className="bg-gradient-to-l from-[#0F5132] to-[#145A32] text-white rounded-3xl p-6 shadow-md border border-[#D4AF37]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="bg-[#35482A] text-[#F6F1E3] rounded-[20px] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-white/15 border border-[#D4AF37]/50 flex items-center justify-center text-2xl font-extrabold text-[#FDE68A] shrink-0">
+          <div className="w-14 h-14 rounded-2xl bg-white/10 border border-[#F2BE82]/40 flex items-center justify-center font-display text-2xl font-bold text-[#F2BE82] shrink-0">
             {profile.full_name.slice(0, 1)}
           </div>
           <div className="space-y-1">
-            <h1 className="text-xl font-extrabold">{profile.full_name}</h1>
-            <div className="flex items-center gap-2 flex-wrap text-xs text-emerald-100">
+            <h1 className="font-display text-2xl font-bold text-[#F6F1E3]">
+              {profile.full_name}
+            </h1>
+            <div className="flex items-center gap-2 flex-wrap text-[13px] text-[#EADFC4]">
               <span className="inline-flex items-center gap-1" dir="ltr">
-                <Phone className="w-3.5 h-3.5 text-[#D4AF37]" />
+                <Phone className="w-3.5 h-3.5 text-[#F2BE82]" />
                 {profile.phone}
               </span>
               <span>•</span>
-              <span className="px-2.5 py-0.5 rounded-full bg-white/15 border border-white/20 font-bold text-[#FDE68A]">
+              <span className="px-2.5 py-0.5 rounded-full bg-white/10 font-semibold text-[#F2BE82]">
                 {ROLE_META[profile.role].label}
               </span>
             </div>
@@ -139,35 +141,35 @@ export function ProfilePage({ profile, onProfileUpdated }: ProfilePageProps) {
         </div>
 
         <div className="flex items-center gap-3 self-end sm:self-center">
-          <div className="px-4 py-2 rounded-2xl bg-white/10 border border-white/15 text-center">
-            <div className="flex items-center justify-center gap-1 text-[#FDE68A] font-extrabold text-lg">
+          <div className="px-4 py-2 rounded-[16px] bg-white/10 text-center">
+            <div className="flex items-center justify-center gap-1 text-[#F2BE82] font-bold text-lg">
               <Award className="w-4 h-4" />
               {profile.points}
             </div>
-            <p className="text-[11px] text-emerald-100">نقطة</p>
+            <p className="text-[13px] text-[#EADFC4]">نقطة</p>
           </div>
-          <div className="px-4 py-2 rounded-2xl bg-white/10 border border-white/15 text-center">
-            <div className="flex items-center justify-center gap-1 text-[#FDE68A] font-extrabold text-lg">
-              <Flame className="w-4 h-4 text-[#D4AF37]" />
+          <div className="px-4 py-2 rounded-[16px] bg-white/10 text-center">
+            <div className="flex items-center justify-center gap-1 text-[#F2BE82] font-bold text-lg">
+              <Flame className="w-4 h-4" />
               {profile.current_streak ?? 0}
             </div>
-            <p className="text-[11px] text-emerald-100">أيام متتالية</p>
+            <p className="text-[13px] text-[#EADFC4]">أيام متتالية</p>
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {/* Edit Name Form */}
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-5">
-          <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-[#0F5132] flex items-center justify-center">
+        <div className="bg-[#FFFDF6] rounded-[18px] border border-[#EADFC4] p-5 sm:p-6 space-y-5">
+          <div className="flex items-center gap-2.5 border-b border-[#EADFC4] pb-3">
+            <div className="w-9 h-9 rounded-xl bg-[#F6F1E3] text-[#35482A] flex items-center justify-center">
               <User className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="font-bold text-base text-[#1E293B]">
+              <h2 className="font-display text-lg font-bold text-[#5A2A12]">
                 تعديل البيانات الشخصية
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-[13px] text-[#5E7040]">
                 تحديث اسمك الظاهر في المنصة والتلاوات
               </p>
             </div>
@@ -175,36 +177,44 @@ export function ProfilePage({ profile, onProfileUpdated }: ProfilePageProps) {
 
           <form onSubmit={(e) => void handleSaveName(e)} className="space-y-4">
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">
+              <label
+                htmlFor="profile-full-name"
+                className="block text-[13px] font-semibold text-[#35482A]"
+              >
                 الاسم بالكامل
               </label>
               <input
+                id="profile-full-name"
                 type="text"
                 required
                 minLength={3}
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                className="w-full px-4 py-3 min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0F5132] focus:ring-2 focus:ring-[#0F5132]/20 outline-none text-sm"
+                className="w-full px-4 py-2.5 min-h-[46px] rounded-[16px] border border-[#EADFC4] bg-[#F6F1E3]/60 focus:bg-[#FFFDF6] focus:border-[#5E7040] outline-none text-[15px] text-[#35482A]"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">
+              <label
+                htmlFor="profile-phone"
+                className="block text-[13px] font-semibold text-[#35482A]"
+              >
                 رقم الموبايل (معرّف الحساب)
               </label>
               <input
+                id="profile-phone"
                 type="text"
                 disabled
                 dir="ltr"
                 value={profile.phone}
-                className="w-full px-4 py-3 min-h-[46px] rounded-xl border border-slate-200 bg-slate-50 text-slate-500 text-sm text-right"
+                className="w-full px-4 py-2.5 min-h-[46px] rounded-[16px] border border-[#EADFC4] bg-[#F6F1E3] text-[#5E7040] text-[15px] text-right"
               />
             </div>
 
             <button
               type="submit"
               disabled={isSavingName}
-              className="w-full inline-flex items-center justify-center gap-2 py-3 min-h-[46px] rounded-xl bg-[#0F5132] text-white font-bold text-sm hover:bg-[#145A32] disabled:opacity-60 transition-colors"
+              className="w-full inline-flex items-center justify-center gap-2 py-3 min-h-[46px] rounded-[23px] bg-[#35482A] text-[#F6F1E3] font-semibold text-[15px] hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer"
             >
               {isSavingName ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -217,16 +227,16 @@ export function ProfilePage({ profile, onProfileUpdated }: ProfilePageProps) {
         </div>
 
         {/* Change Password Form */}
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-5">
-          <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-            <div className="w-9 h-9 rounded-xl bg-amber-50 text-[#C59B27] flex items-center justify-center">
+        <div className="bg-[#FFFDF6] rounded-[18px] border border-[#EADFC4] p-5 sm:p-6 space-y-5">
+          <div className="flex items-center gap-2.5 border-b border-[#EADFC4] pb-3">
+            <div className="w-9 h-9 rounded-xl bg-[#F2BE82]/30 text-[#5A2A12] flex items-center justify-center">
               <KeyRound className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="font-bold text-base text-[#1E293B]">
+              <h2 className="font-display text-lg font-bold text-[#5A2A12]">
                 تغيير كلمة المرور
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-[13px] text-[#5E7040]">
                 أدخل كلمة المرور القديمة ثم اكتب الجديدة
               </p>
             </div>
@@ -237,25 +247,33 @@ export function ProfilePage({ profile, onProfileUpdated }: ProfilePageProps) {
             className="space-y-4"
           >
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">
+              <label
+                htmlFor="profile-old-pass"
+                className="block text-[13px] font-semibold text-[#35482A]"
+              >
                 كلمة المرور القديمة
               </label>
               <input
+                id="profile-old-pass"
                 type="password"
                 required
                 autoComplete="current-password"
                 value={oldPassword}
                 onChange={(e) => setOldPassword(e.target.value)}
                 placeholder="أدخل كلمة المرور الحالية"
-                className="w-full px-4 py-3 min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0F5132] focus:ring-2 focus:ring-[#0F5132]/20 outline-none text-sm"
+                className="w-full px-4 py-2.5 min-h-[46px] rounded-[16px] border border-[#EADFC4] bg-[#F6F1E3]/60 focus:bg-[#FFFDF6] focus:border-[#5E7040] outline-none text-[15px] text-[#35482A]"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">
+              <label
+                htmlFor="profile-new-pass"
+                className="block text-[13px] font-semibold text-[#35482A]"
+              >
                 كلمة المرور الجديدة
               </label>
               <input
+                id="profile-new-pass"
                 type="password"
                 required
                 minLength={6}
@@ -263,15 +281,19 @@ export function ProfilePage({ profile, onProfileUpdated }: ProfilePageProps) {
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder="6 أحرف أو أرقام على الأقل"
-                className="w-full px-4 py-3 min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0F5132] focus:ring-2 focus:ring-[#0F5132]/20 outline-none text-sm"
+                className="w-full px-4 py-2.5 min-h-[46px] rounded-[16px] border border-[#EADFC4] bg-[#F6F1E3]/60 focus:bg-[#FFFDF6] focus:border-[#5E7040] outline-none text-[15px] text-[#35482A]"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">
+              <label
+                htmlFor="profile-confirm-pass"
+                className="block text-[13px] font-semibold text-[#35482A]"
+              >
                 تأكيد كلمة المرور الجديدة
               </label>
               <input
+                id="profile-confirm-pass"
                 type="password"
                 required
                 minLength={6}
@@ -279,14 +301,14 @@ export function ProfilePage({ profile, onProfileUpdated }: ProfilePageProps) {
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="أعد كتابة كلمة المرور الجديدة"
-                className="w-full px-4 py-3 min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0F5132] focus:ring-2 focus:ring-[#0F5132]/20 outline-none text-sm"
+                className="w-full px-4 py-2.5 min-h-[46px] rounded-[16px] border border-[#EADFC4] bg-[#F6F1E3]/60 focus:bg-[#FFFDF6] focus:border-[#5E7040] outline-none text-[15px] text-[#35482A]"
               />
             </div>
 
             <button
               type="submit"
               disabled={isUpdatingPassword}
-              className="w-full inline-flex items-center justify-center gap-2 py-3 min-h-[46px] rounded-xl bg-[#C59B27] text-white font-bold text-sm hover:bg-[#b0891f] disabled:opacity-60 transition-colors"
+              className="w-full inline-flex items-center justify-center gap-2 py-3 min-h-[46px] rounded-[23px] bg-[#5A2A12] text-[#F6F1E3] font-semibold text-[15px] hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer"
             >
               {isUpdatingPassword ? (
                 <Loader2 className="w-4 h-4 animate-spin" />

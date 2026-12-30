@@ -6,15 +6,10 @@ interface SearchFilterBarProps {
   onSearchChange: (value: string) => void
   searchPlaceholder: string
   searchAriaLabel: string
-  /** Optional filter controls rendered inside the collapsible panel */
   filterContent?: ReactNode
-  /** Number of currently active non-default filters (shown as badge on the filter icon) */
   activeFilterCount?: number
-  /** Label of the active filter (optional chip shown when panel is collapsed) */
   activeFilterLabel?: string
-  /** Callback to clear active filters */
   onClearFilters?: () => void
-  /** Compact container styling (no outer card border when embedded inside an existing panel) */
   embedded?: boolean
 }
 
@@ -38,7 +33,7 @@ export function SearchFilterBar({
       className={
         embedded
           ? 'space-y-2.5'
-          : 'bg-white rounded-2xl border border-[#E5E2D9] p-3 sm:p-3.5 space-y-2.5'
+          : 'bg-[#FFFDF6] rounded-[18px] border border-[#EADFC4] p-3 sm:p-3.5 space-y-2.5'
       }
     >
       <div className="flex items-center gap-2 flex-wrap">
@@ -48,21 +43,21 @@ export function SearchFilterBar({
             embedded ? '' : 'max-w-xs sm:max-w-sm'
           }`}
         >
-          <Search className="w-4 h-4 text-[#526058] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 text-[#5E7040] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder={searchPlaceholder}
             aria-label={searchAriaLabel}
-            className="w-full pr-9 pl-9 py-2 min-h-[42px] rounded-xl border border-[#CFCBC0] bg-[#F8F7F3]/70 focus:bg-white focus:border-[#145B36] outline-none text-sm text-[#202B24] transition-colors"
+            className="w-full pr-10 pl-9 py-2 min-h-[44px] rounded-[16px] border border-[#EADFC4] bg-[#F6F1E3]/65 focus:bg-[#FFFDF6] focus:border-[#5E7040] outline-none text-[14px] text-[#35482A] placeholder:text-[#5E7040]/80 transition-colors"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => onSearchChange('')}
               aria-label="مسح البحث"
-              className="absolute left-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-[#526058] hover:bg-slate-200 cursor-pointer"
+              className="absolute left-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-full text-[#5E7040] hover:bg-[#EADFC4]/60 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -77,16 +72,16 @@ export function SearchFilterBar({
             aria-expanded={filtersOpen}
             aria-label={filtersOpen ? 'إخفاء الفلاتر' : 'إظهار الفلاتر'}
             title="تصفية النتائج"
-            className={`relative inline-flex items-center justify-center gap-1.5 px-3 min-w-[42px] min-h-[42px] rounded-xl border text-xs sm:text-sm font-bold transition-colors cursor-pointer shrink-0 ${
+            className={`relative inline-flex items-center justify-center gap-1.5 px-3.5 min-w-[44px] min-h-[44px] rounded-[22px] border text-[13px] font-semibold transition-colors cursor-pointer shrink-0 ${
               filtersOpen || isFilterActive
-                ? 'bg-[#145B36] text-white border-[#145B36] shadow-2xs'
-                : 'bg-[#F8F7F3] text-[#202B24] border-[#CFCBC0] hover:border-[#145B36] hover:text-[#145B36]'
+                ? 'bg-[#35482A] text-[#F6F1E3] border-[#35482A]'
+                : 'bg-[#EADFC4] text-[#35482A] border-[#EADFC4] hover:border-[#9AA77C]'
             }`}
           >
             <SlidersHorizontal className="w-4 h-4 shrink-0" />
             <span className="hidden sm:inline">فلتر</span>
             {isFilterActive && (
-              <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[#C6A334] text-[#202B24] text-[11px] font-extrabold leading-none">
+              <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[#F2BE82] text-[#35482A] text-[12px] font-bold leading-none">
                 {activeFilterCount}
               </span>
             )}
@@ -95,14 +90,14 @@ export function SearchFilterBar({
 
         {/* Active filter chip when panel is closed */}
         {hasFilters && !filtersOpen && isFilterActive && activeFilterLabel && (
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-[#145B36]">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[20px] bg-[#EADFC4]/60 border border-[#EADFC4] text-[13px] font-semibold text-[#35482A]">
             <span>{activeFilterLabel}</span>
             {onClearFilters && (
               <button
                 type="button"
                 onClick={onClearFilters}
                 aria-label="إزالة الفلتر"
-                className="p-0.5 rounded-md hover:bg-emerald-200/70 text-[#145B36] cursor-pointer"
+                className="p-0.5 rounded-full hover:bg-[#EADFC4] text-[#5A2A12] cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -113,16 +108,16 @@ export function SearchFilterBar({
 
       {/* Collapsible Filter Panel */}
       {hasFilters && filtersOpen && (
-        <div className="pt-2.5 border-t border-[#EFECE4] space-y-2">
+        <div className="pt-2.5 border-t border-[#EADFC4] space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#526058]">
+            <span className="text-[13px] font-semibold text-[#5E7040]">
               خيارات التصفية:
             </span>
             {isFilterActive && onClearFilters && (
               <button
                 type="button"
                 onClick={onClearFilters}
-                className="text-xs font-bold text-[#C62828] hover:underline cursor-pointer"
+                className="text-[13px] font-semibold text-[#5A2A12] hover:underline cursor-pointer"
               >
                 إعادة تعيين الفلتر
               </button>

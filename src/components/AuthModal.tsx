@@ -42,6 +42,7 @@ export function AuthModal({
   const [tab, setTab] = useState<'login' | 'register' | 'forgot'>(initialTab)
   const [firstName, setFirstName] = useState('')
   const [secondName, setSecondName] = useState('')
+  const [gender, setGender] = useState<'male' | 'female'>('male')
   const [phone, setPhone] = useState(() => loadRememberedPhone())
   const [password, setPassword] = useState('')
   const [rememberMe, setRememberMe] = useState(true)
@@ -165,6 +166,7 @@ export function AuthModal({
             data: {
               full_name: `${firstName.trim()} ${secondName.trim()}`,
               phone: phoneCheck.normalized,
+              gender,
             },
           },
         })
@@ -204,12 +206,17 @@ export function AuthModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-      <div className="bg-white rounded-3xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-7 shadow-2xl border border-[#C59B27]/35 space-y-5 relative">
+    <div
+      className="fixed inset-0 z-50 bg-[#35482A]/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="تسجيل الدخول وإنشاء الحساب"
+    >
+      <div className="bg-[#FFFDF6] rounded-[24px] max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-7 shadow-2xl border border-[#EADFC4] space-y-5 relative">
         <button
           type="button"
           onClick={onClose}
-          className="absolute top-4 left-4 p-2 rounded-xl hover:bg-slate-100 text-slate-500 min-h-[44px] min-w-[44px] flex items-center justify-center"
+          className="absolute top-4 left-4 p-2 rounded-full hover:bg-[#EADFC4]/60 text-[#5E7040] min-h-[44px] min-w-[44px] flex items-center justify-center cursor-pointer"
           aria-label="إغلاق"
         >
           <X className="w-5 h-5" />
@@ -217,7 +224,7 @@ export function AuthModal({
 
         <div className="flex flex-col items-center text-center pt-1">
           <BrandLogo size="md" />
-          <p className="text-xs text-slate-500 mt-2">
+          <p className="text-[13px] sm:text-[14px] text-[#5E7040] mt-2 leading-relaxed">
             {tab === 'forgot'
               ? 'أدخل رقم الموبايل المسجل لدينا لإرسال طلب استعادة كلمة المرور'
               : tab === 'register'
@@ -228,7 +235,7 @@ export function AuthModal({
 
         {/* Auth Tabs */}
         {tab !== 'forgot' ? (
-          <div className="grid grid-cols-2 gap-1.5 bg-[#FAF8F5] p-1.5 rounded-2xl border border-slate-200/70">
+          <div className="grid grid-cols-2 gap-1.5 bg-[#F6F1E3] p-1.5 rounded-[22px] border border-[#EADFC4]">
             <button
               type="button"
               onClick={() => {
@@ -236,10 +243,10 @@ export function AuthModal({
                 setError(null)
                 setPhoneNotFound(false)
               }}
-              className={`py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-all ${
+              className={`py-2.5 min-h-[44px] rounded-[18px] text-[14px] font-semibold transition-all cursor-pointer ${
                 tab === 'login'
-                  ? 'bg-[#0F5132] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-[#0F5132]'
+                  ? 'bg-[#35482A] text-[#F6F1E3]'
+                  : 'text-[#35482A] hover:bg-[#EADFC4]/50'
               }`}
             >
               تسجيل الدخول
@@ -251,18 +258,18 @@ export function AuthModal({
                 setError(null)
                 setPhoneNotFound(false)
               }}
-              className={`py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-all ${
+              className={`py-2.5 min-h-[44px] rounded-[18px] text-[14px] font-semibold transition-all cursor-pointer ${
                 tab === 'register'
-                  ? 'bg-[#0F5132] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-[#0F5132]'
+                  ? 'bg-[#35482A] text-[#F6F1E3]'
+                  : 'text-[#35482A] hover:bg-[#EADFC4]/50'
               }`}
             >
               إنشاء حساب جديد
             </button>
           </div>
         ) : (
-          <div className="flex items-center justify-between bg-[#FAF8F5] px-4 py-2.5 rounded-2xl border border-slate-200/70">
-            <span className="text-sm font-bold text-[#0F5132]">
+          <div className="flex items-center justify-between bg-[#F6F1E3] px-4 py-2.5 rounded-[18px] border border-[#EADFC4]">
+            <span className="text-[14px] font-bold text-[#5A2A12]">
               استعادة كلمة المرور
             </span>
             <button
@@ -273,7 +280,7 @@ export function AuthModal({
                 setPhoneNotFound(false)
                 setResetSent(false)
               }}
-              className="inline-flex items-center gap-1 text-xs font-bold text-slate-600 hover:text-[#0F5132]"
+              className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#35482A] hover:underline cursor-pointer"
             >
               <ArrowRight className="w-3.5 h-3.5" />
               العودة للدخول
@@ -282,20 +289,23 @@ export function AuthModal({
         )}
 
         {error && (
-          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm font-medium leading-relaxed">
+          <div
+            role="alert"
+            className="p-3.5 rounded-[16px] bg-[#5A2A12]/10 border border-[#5A2A12]/30 text-[#5A2A12] text-[13px] sm:text-[14px] font-medium leading-relaxed"
+          >
             {error}
           </div>
         )}
 
         {tab === 'forgot' && phoneNotFound && (
-          <div className="p-4 rounded-2xl bg-amber-50 border-2 border-[#C59B27]/60 text-amber-950 space-y-3">
+          <div className="p-4 rounded-[18px] bg-[#F2BE82]/25 border border-[#F2BE82] text-[#35482A] space-y-3">
             <div className="flex items-start gap-2.5">
-              <AlertCircle className="w-5 h-5 text-[#C59B27] shrink-0 mt-0.5" />
+              <AlertCircle className="w-5 h-5 text-[#5A2A12] shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <p className="text-xs sm:text-sm font-extrabold text-[#1E293B]">
+                <p className="text-[14px] font-bold text-[#5A2A12]">
                   هذا الرقم غير موجود على المنصة
                 </p>
-                <p className="text-xs leading-relaxed text-slate-700">
+                <p className="text-[13px] leading-relaxed text-[#35482A]">
                   لم نجد حساباً مسجلاً بهذا الرقم. من فضلك تأكد من كتابة الرقم بشكل
                   صحيح، أو أنشئ حساباً جديداً الآن بكل سهولة.
                 </p>
@@ -309,18 +319,20 @@ export function AuthModal({
                 setPhoneNotFound(false)
                 setResetSent(false)
               }}
-              className="w-full py-2.5 min-h-[42px] rounded-xl bg-[#0F5132] hover:bg-[#145A32] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+              className="w-full py-2.5 min-h-[44px] rounded-[22px] bg-[#35482A] text-[#F6F1E3] text-[14px] font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer"
             >
-              <UserPlus className="w-4 h-4 text-[#FDE68A]" />
+              <UserPlus className="w-4 h-4 text-[#F2BE82]" />
               <span>إنشاء حساب جديد بهذا الرقم</span>
             </button>
           </div>
         )}
 
         {tab === 'forgot' && resetSent ? (
-          <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-[#0F5132] text-sm space-y-2.5 text-center">
-            <p className="font-extrabold">تم استلام طلب استعادة كلمة المرور بنجاح!</p>
-            <p className="text-xs leading-relaxed text-slate-700">
+          <div className="p-4 rounded-[18px] bg-[#F6F1E3] border border-[#9AA77C] text-[#35482A] text-[14px] space-y-2.5 text-center">
+            <p className="font-bold text-[#5A2A12]">
+              تم استلام طلب استعادة كلمة المرور بنجاح!
+            </p>
+            <p className="text-[13px] leading-relaxed text-[#5E7040]">
               تم التحقق من رقمك وإرسال إشعار فوري إلى إدارة منصة سراج، وسيتم تعيين
               كلمة مرور جديدة والتواصل معك في أقرب وقت.
             </p>
@@ -331,7 +343,7 @@ export function AuthModal({
                 setPhoneNotFound(false)
                 setResetSent(false)
               }}
-              className="mt-2 px-4 py-2 rounded-xl bg-[#0F5132] text-white text-xs font-bold"
+              className="mt-2 px-5 py-2.5 min-h-[44px] rounded-[22px] bg-[#35482A] text-[#F6F1E3] text-[14px] font-semibold cursor-pointer"
             >
               العودة لتسجيل الدخول
             </button>
@@ -339,52 +351,105 @@ export function AuthModal({
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
             {tab === 'register' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-slate-700">
-                    الاسم الأول *
-                  </label>
-                  <div className="relative">
-                    <User className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      required
-                      minLength={2}
-                      value={firstName}
-                      onChange={(e) => setFirstName(e.target.value)}
-                      placeholder="مثال: أحمد"
-                      className="w-full pr-10 pl-3 py-3 min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0F5132] focus:ring-2 focus:ring-[#0F5132]/20 outline-none text-sm"
-                    />
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="auth-first-name"
+                      className="block text-[13px] font-semibold text-[#35482A]"
+                    >
+                      الاسم الأول *
+                    </label>
+                    <div className="relative">
+                      <User className="w-4 h-4 text-[#5E7040] absolute right-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        id="auth-first-name"
+                        type="text"
+                        required
+                        minLength={2}
+                        value={firstName}
+                        onChange={(e) => setFirstName(e.target.value)}
+                        placeholder="مثال: أحمد"
+                        className="w-full pr-10 pl-3 py-2.5 min-h-[46px] rounded-[16px] border border-[#EADFC4] bg-[#F6F1E3]/60 focus:bg-[#FFFDF6] focus:border-[#5E7040] outline-none text-[15px] text-[#35482A]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="auth-second-name"
+                      className="block text-[13px] font-semibold text-[#35482A]"
+                    >
+                      الاسم الثاني *
+                    </label>
+                    <div className="relative">
+                      <User className="w-4 h-4 text-[#5E7040] absolute right-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        id="auth-second-name"
+                        type="text"
+                        required
+                        minLength={2}
+                        value={secondName}
+                        onChange={(e) => setSecondName(e.target.value)}
+                        placeholder="مثال: محمد"
+                        className="w-full pr-10 pl-3 py-2.5 min-h-[46px] rounded-[16px] border border-[#EADFC4] bg-[#F6F1E3]/60 focus:bg-[#FFFDF6] focus:border-[#5E7040] outline-none text-[15px] text-[#35482A]"
+                      />
+                    </div>
                   </div>
                 </div>
 
+                {/* Gender Selection: Male (Sheikhs) vs Female (Female Teachers) */}
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-slate-700">
-                    الاسم الثاني *
-                  </label>
-                  <div className="relative">
-                    <User className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      required
-                      minLength={2}
-                      value={secondName}
-                      onChange={(e) => setSecondName(e.target.value)}
-                      placeholder="مثال: محمد"
-                      className="w-full pr-10 pl-3 py-3 min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0F5132] focus:ring-2 focus:ring-[#0F5132]/20 outline-none text-sm"
-                    />
+                  <span className="block text-[13px] font-semibold text-[#35482A]">
+                    النوع * (لتوجيه تلاواتك للمشايخ أو المعلمات)
+                  </span>
+                  <div
+                    role="radiogroup"
+                    aria-label="النوع"
+                    className="grid grid-cols-2 gap-2"
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={gender === 'male'}
+                      onClick={() => setGender('male')}
+                      className={`py-2.5 px-3 min-h-[46px] rounded-[18px] border text-[14px] font-semibold transition-colors cursor-pointer ${
+                        gender === 'male'
+                          ? 'bg-[#35482A] text-[#F6F1E3] border-[#35482A]'
+                          : 'bg-[#F6F1E3] text-[#35482A] border-[#EADFC4] hover:border-[#9AA77C]'
+                      }`}
+                    >
+                      ذكر (طالب)
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={gender === 'female'}
+                      onClick={() => setGender('female')}
+                      className={`py-2.5 px-3 min-h-[46px] rounded-[18px] border text-[14px] font-semibold transition-colors cursor-pointer ${
+                        gender === 'female'
+                          ? 'bg-[#35482A] text-[#F6F1E3] border-[#35482A]'
+                          : 'bg-[#F6F1E3] text-[#35482A] border-[#EADFC4] hover:border-[#9AA77C]'
+                      }`}
+                    >
+                      أنثى (طالبة)
+                    </button>
                   </div>
                 </div>
-              </div>
+              </>
             )}
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">
+              <label
+                htmlFor="auth-phone"
+                className="block text-[13px] font-semibold text-[#35482A]"
+              >
                 رقم الموبايل
               </label>
               <div className="relative">
-                <Phone className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+                <Phone className="w-4 h-4 text-[#5E7040] absolute right-3.5 top-1/2 -translate-y-1/2" />
                 <input
+                  id="auth-phone"
                   type="tel"
                   name="username"
                   autoComplete="username"
@@ -397,28 +462,35 @@ export function AuthModal({
                     if (phoneNotFound) setPhoneNotFound(false)
                   }}
                   placeholder="01012345678"
-                  className="w-full pr-10 pl-4 py-3 min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0F5132] focus:ring-2 focus:ring-[#0F5132]/20 outline-none text-sm text-right"
+                  className="w-full pr-10 pl-4 py-2.5 min-h-[46px] rounded-[16px] border border-[#EADFC4] bg-[#F6F1E3]/60 focus:bg-[#FFFDF6] focus:border-[#5E7040] outline-none text-[15px] text-[#35482A] text-right"
                 />
               </div>
             </div>
 
             {tab === 'forgot' ? (
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700">
+                <label
+                  htmlFor="auth-reset-note"
+                  className="block text-[13px] font-semibold text-[#35482A]"
+                >
                   ملاحظة لإدارة المنصة (اختياري)
                 </label>
                 <input
+                  id="auth-reset-note"
                   type="text"
                   value={resetNote}
                   onChange={(e) => setResetNote(e.target.value)}
-                  placeholder="مثال: الاسم المسجل أو وسيلة التواصل لتسهيل مراجعة طلبك"
-                  className="w-full px-4 py-3 min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0F5132] outline-none text-sm"
+                  placeholder="مثال: الاسم المسجل أو وسيلة التواصل"
+                  className="w-full px-4 py-2.5 min-h-[46px] rounded-[16px] border border-[#EADFC4] bg-[#F6F1E3]/60 focus:bg-[#FFFDF6] focus:border-[#5E7040] outline-none text-[15px] text-[#35482A]"
                 />
               </div>
             ) : (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="block text-xs font-bold text-slate-700">
+                  <label
+                    htmlFor="auth-password"
+                    className="block text-[13px] font-semibold text-[#35482A]"
+                  >
                     كلمة المرور
                   </label>
                   {tab === 'login' && (
@@ -430,15 +502,16 @@ export function AuthModal({
                         setPhoneNotFound(false)
                         setResetSent(false)
                       }}
-                      className="text-xs font-bold text-[#C59B27] hover:underline"
+                      className="text-[13px] font-semibold text-[#5A2A12] hover:underline cursor-pointer"
                     >
                       نسيت كلمة المرور؟
                     </button>
                   )}
                 </div>
                 <div className="relative">
-                  <KeyRound className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+                  <KeyRound className="w-4 h-4 text-[#5E7040] absolute right-3.5 top-1/2 -translate-y-1/2" />
                   <input
+                    id="auth-password"
                     type="password"
                     name="password"
                     autoComplete={
@@ -449,7 +522,7 @@ export function AuthModal({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="6 أحرف أو أرقام على الأقل"
-                    className="w-full pr-10 pl-4 py-3 min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0F5132] focus:ring-2 focus:ring-[#0F5132]/20 outline-none text-sm"
+                    className="w-full pr-10 pl-4 py-2.5 min-h-[46px] rounded-[16px] border border-[#EADFC4] bg-[#F6F1E3]/60 focus:bg-[#FFFDF6] focus:border-[#5E7040] outline-none text-[15px] text-[#35482A]"
                   />
                 </div>
 
@@ -458,9 +531,9 @@ export function AuthModal({
                     type="checkbox"
                     checked={rememberMe}
                     onChange={(e) => setRememberMe(e.target.checked)}
-                    className="w-4 h-4 accent-[#0F5132] rounded cursor-pointer"
+                    className="w-4 h-4 accent-[#35482A] rounded cursor-pointer"
                   />
-                  <span className="text-xs font-semibold text-slate-600">
+                  <span className="text-[13px] font-medium text-[#5E7040]">
                     تذكر رقم الموبايل وبقاء الجلسة نشطة
                   </span>
                 </label>
@@ -470,7 +543,7 @@ export function AuthModal({
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full py-3 min-h-[48px] rounded-xl bg-[#0F5132] text-white font-bold text-sm hover:bg-[#145A32] disabled:opacity-60 transition-colors flex items-center justify-center gap-2 shadow-sm"
+              className="w-full py-3 min-h-[48px] rounded-[24px] bg-[#35482A] text-[#F6F1E3] font-semibold text-[15px] hover:opacity-95 disabled:opacity-60 transition-opacity flex items-center justify-center gap-2 cursor-pointer"
             >
               {isLoading && <Loader2 className="w-4 h-4 animate-spin" />}
               {tab === 'forgot' ? (

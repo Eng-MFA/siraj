@@ -26,7 +26,6 @@ import {
   Search,
   Trash2,
   Unlock,
-  UserCheck,
   UserX,
 } from 'lucide-react'
 import {
@@ -53,7 +52,6 @@ import {
   isAssignmentItem,
   isEducationalLesson,
   STATUS_META,
-  TAJWEED_NOTE_CATEGORIES,
 } from '../utils/formatters'
 import { useToast } from './ToastProvider'
 import { ConfirmDialog } from './ui/ConfirmDialog'
@@ -122,10 +120,20 @@ function SubmissionReviewPanel({
 }: SubmissionReviewPanelProps) {
   const { showToast } = useToast()
   const [notes, setNotes] = useState(submission.teacher_notes ?? '')
-  const [score, setScore] = useState<number>(submission.score ?? 100)
+  const [score, setScore] = useState<number>(submission.score ?? 95)
+  const [ratingPreset, setRatingPreset] = useState<
+    'excellent' | 'accepted' | 'revision'
+  >(() =>
+    submission.status === 'needs_revision'
+      ? 'revision'
+      : (submission.score ?? 95) >= 90
+        ? 'excellent'
+        : 'accepted'
+  )
   const [pinTime, setPinTime] = useState(0)
   const [pinText, setPinText] = useState('')
   const [pinCategory, setPinCategory] = useState<TajweedNoteCategory | ''>('')
+  const pinInputRef = useRef<HTMLInputElement | null>(null)
   const [editingPinIndex, setEditingPinIndex] = useState<number | null>(null)
   const [confirmDeletePinIdx, setConfirmDeletePinIdx] = useState<number | null>(
     null
@@ -327,12 +335,12 @@ function SubmissionReviewPanel({
       )}
 
       {/* Selected Student & Assignment Info */}
-      <div className="flex items-start justify-between flex-wrap gap-3 border-b border-[#EFECE4] pb-4">
+      <div className="flex items-start justify-between flex-wrap gap-3 border-b border-[#EADFC4] pb-4">
         <div className="space-y-1">
-          <h2 className="text-lg sm:text-xl font-extrabold text-[#202B24]">
-            تلاوة الطالب: {submission.student?.full_name}
+          <h2 className="text-[19px] font-bold text-[#35482A]">
+            {submission.student?.full_name}
           </h2>
-          <p className="text-sm text-[#526058]">
+          <p className="text-[13px] text-[#5E7040]">
             {submission.lesson?.title} • المدة{' '}
             {formatDuration(submission.duration_seconds)} •{' '}
             {formatArabicDate(submission.created_at)}
@@ -345,80 +353,104 @@ function SubmissionReviewPanel({
         />
       </div>
 
-      {/* Main Audio Player */}
+      {/* Main Audio Player + Quick Timestamp Marker Button */}
       {submission.audio_expired ? (
-        <div className="flex items-center gap-2.5 px-4 py-3.5 rounded-2xl bg-[#F8F7F3] border border-[#E5E2D9] text-sm text-[#526058]">
-          <Clock className="w-4 h-4 text-[#C6A334] shrink-0" />
+        <div className="flex items-center gap-2.5 px-4 py-3.5 rounded-[16px] bg-[#F6F1E3] border border-[#EADFC4] text-[14px] text-[#5E7040]">
+          <Clock className="w-4 h-4 text-[#5A2A12] shrink-0" />
           <span>{EXPIRED_AUDIO_NOTICE}</span>
         </div>
       ) : (
-        <WaveformPlayer
-          audioSource={submission.audio_url}
-          label="تسجيل تلاوة الطالب"
-          comments={pins}
-          allowSpeedControl
-          externalSeekRequest={seekRequest}
-          onSelectTimestamp={(sec) => {
-            if (editingPinIndex === null) setPinTime(sec)
-          }}
-          onTimeUpdateSeconds={(sec) => {
-            if (editingPinIndex === null && !pinText) setPinTime(sec)
-          }}
-        />
+        <div className="space-y-2.5">
+          <WaveformPlayer
+            audioSource={submission.audio_url}
+            label="تسجيل تلاوة الطالب"
+            comments={pins}
+            allowSpeedControl
+            externalSeekRequest={seekRequest}
+            onSelectTimestamp={(sec) => {
+              if (editingPinIndex === null) setPinTime(sec)
+            }}
+            onTimeUpdateSeconds={(sec) => {
+              if (editingPinIndex === null && !pinText) setPinTime(sec)
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => {
+              pinInputRef.current?.focus()
+              pinInputRef.current?.scrollIntoView({
+                behavior: 'smooth',
+                block: 'center',
+              })
+            }}
+            className="w-full py-2.5 px-4 min-h-[46px] rounded-[23px] bg-[#EADFC4] text-[#35482A] text-[15px] font-semibold hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <MapPin className="w-4 h-4 text-[#5A2A12]" />
+            <span>ضع علامة عند هذه اللحظة ({formatDuration(pinTime)})</span>
+          </button>
+        </div>
       )}
 
-      {/* Timestamped Correction Notes Editor */}
+      {/* Quick Error Categories + Timestamped Correction Notes Editor */}
       {!submission.audio_expired && (
-        <section className="rounded-2xl bg-[#F8F7F3] border border-[#E5E2D9] p-4 sm:p-5 space-y-3.5">
+        <section className="rounded-[18px] bg-[#F6F1E3]/80 border border-[#EADFC4] p-4 sm:p-5 space-y-3.5">
           <div className="flex items-center justify-between flex-wrap gap-2">
-            <div className="flex items-center gap-2 text-sm font-bold text-[#145B36]">
-              <MapPin className="w-4 h-4 text-[#C6A334]" />
-              <span>
-                {editingPinIndex !== null
-                  ? 'تعديل الملاحظة الزمنية'
-                  : 'إضافة ملاحظة مرتبطة بالتوقيت'}
-              </span>
-            </div>
+            <h3 className="text-[15px] font-bold text-[#5A2A12]">
+              {editingPinIndex !== null
+                ? 'تعديل الملاحظة الزمنية'
+                : 'نوع الملاحظة'}
+            </h3>
             {editingPinIndex !== null && (
               <button
                 type="button"
                 onClick={cancelEditPin}
-                className="text-xs font-bold text-[#526058] hover:text-[#C62828] cursor-pointer"
+                className="text-[13px] font-semibold text-[#5A2A12] hover:underline cursor-pointer"
               >
                 إلغاء التعديل
               </button>
             )}
           </div>
 
-          {/* Optional Tajweed Category Chips */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs font-semibold text-[#526058] ml-1">
-              تصنيف اختياري:
-            </span>
-            {TAJWEED_NOTE_CATEGORIES.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                aria-pressed={pinCategory === cat}
-                onClick={() =>
-                  setPinCategory((prev) => (prev === cat ? '' : cat))
-                }
-                className={`px-2.5 py-1 min-h-[32px] rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
-                  pinCategory === cat
-                    ? 'bg-[#C6A334] text-[#202B24] border-[#C6A334]'
-                    : 'bg-white text-[#526058] border-[#DFDBD0] hover:border-[#C6A334]'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
+          {/* 4 Large Quick Tajweed Error Buttons (Reference HTML exact categories) */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {(
+              [
+                { label: 'المد', cat: 'المدود' as TajweedNoteCategory },
+                { label: 'الغنة', cat: 'الغنة' as TajweedNoteCategory },
+                { label: 'المخرج', cat: 'مخارج الحروف' as TajweedNoteCategory },
+                { label: 'القلقلة', cat: 'أحكام التجويد' as TajweedNoteCategory },
+              ] as const
+            ).map((item) => {
+              const active = pinCategory === item.cat
+              return (
+                <button
+                  key={item.label}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setPinCategory((prev) => (prev === item.cat ? '' : item.cat))
+                    if (!pinText.trim()) {
+                      setPinText(`ملاحظة في ${item.label}`)
+                    }
+                    pinInputRef.current?.focus()
+                  }}
+                  className={`px-3 py-2.5 min-h-[44px] rounded-[22px] text-[14px] font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#35482A] text-[#F6F1E3]'
+                      : 'bg-[#EADFC4] text-[#35482A] hover:opacity-90'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              )
+            })}
           </div>
 
           <div className="flex flex-col sm:flex-row gap-2.5">
             <div className="flex items-center gap-1.5 shrink-0">
               <label
                 htmlFor={`pin-sec-${submission.id}`}
-                className="text-xs font-bold text-[#526058]"
+                className="text-[13px] font-semibold text-[#5E7040]"
               >
                 الثانية:
               </label>
@@ -430,28 +462,29 @@ function SubmissionReviewPanel({
                 onChange={(e) =>
                   setPinTime(Math.max(0, Number(e.target.value) || 0))
                 }
-                className="w-20 px-2.5 py-2 min-h-[44px] rounded-xl border border-[#CFCBC0] bg-white text-center font-mono text-sm font-bold"
+                className="w-20 px-2.5 py-2 min-h-[44px] rounded-[14px] border border-[#EADFC4] bg-[#FFFDF6] text-center font-mono text-[14px] font-bold text-[#35482A]"
               />
-              <span className="text-xs font-mono text-[#526058]">
+              <span className="text-[13px] font-mono text-[#5E7040]">
                 ({formatDuration(pinTime)})
               </span>
             </div>
 
             <input
+              ref={pinInputRef}
               type="text"
               value={pinText}
               onChange={(e) => setPinText(e.target.value)}
-              placeholder="مثال: انتبه لغنة الإخفاء عند النون الساكنة"
-              className="flex-1 px-3.5 py-2 min-h-[44px] rounded-xl border border-[#CFCBC0] bg-white text-sm outline-none focus:border-[#145B36]"
+              placeholder="اكتب الملاحظة عند هذه اللحظة..."
+              className="flex-1 px-3.5 py-2 min-h-[44px] rounded-[14px] border border-[#EADFC4] bg-[#FFFDF6] text-[14px] text-[#35482A] outline-none focus:border-[#5E7040]"
             />
 
             <button
               type="button"
               onClick={handleSavePin}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[44px] rounded-xl bg-[#C6A334] text-[#202B24] font-extrabold text-sm hover:bg-[#b5932a] transition-colors shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[44px] rounded-[22px] bg-[#35482A] text-[#F6F1E3] font-semibold text-[14px] hover:opacity-95 transition-opacity shrink-0 cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
-              {editingPinIndex !== null ? 'حفظ التعديل' : 'تثبيت الملاحظة'}
+              <Plus className="w-4 h-4 text-[#F2BE82]" />
+              {editingPinIndex !== null ? 'حفظ التعديل' : 'تثبيت'}
             </button>
           </div>
 
@@ -460,29 +493,29 @@ function SubmissionReviewPanel({
               {pins.map((p, idx) => (
                 <div
                   key={`${p.time}-${idx}`}
-                  className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-white border border-amber-200 text-sm"
+                  className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-[14px] bg-[#FFFDF6] border border-[#EADFC4] text-[14px]"
                 >
                   <button
                     type="button"
                     onClick={() => jumpToPin(p.time)}
                     className="flex items-center flex-wrap gap-2 text-right flex-1 min-w-0 cursor-pointer"
                   >
-                    <span className="font-mono font-bold text-[#145B36] bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200 shrink-0">
+                    <span className="font-mono font-bold text-[#35482A] bg-[#F6F1E3] px-2 py-0.5 rounded-lg border border-[#EADFC4] shrink-0">
                       {formatDuration(p.time)}
                     </span>
                     {p.category && (
-                      <span className="text-xs font-bold text-[#8B6914] bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-200 shrink-0">
+                      <span className="text-[13px] font-semibold text-[#5A2A12] bg-[#F2BE82]/35 px-2 py-0.5 rounded-lg shrink-0">
                         {p.category}
                       </span>
                     )}
-                    <span className="text-[#202B24]">{p.comment}</span>
+                    <span className="text-[#35482A]">{p.comment}</span>
                   </button>
 
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
                       onClick={() => startEditPin(idx)}
-                      className="p-2 min-w-[36px] min-h-[36px] rounded-lg text-[#526058] hover:bg-slate-100 hover:text-[#145B36] flex items-center justify-center cursor-pointer"
+                      className="p-2 min-w-[36px] min-h-[36px] rounded-full text-[#5E7040] hover:bg-[#EADFC4]/60 flex items-center justify-center cursor-pointer"
                       aria-label="تعديل الملاحظة الزمنية"
                     >
                       <Edit3 className="w-4 h-4" />
@@ -490,7 +523,7 @@ function SubmissionReviewPanel({
                     <button
                       type="button"
                       onClick={() => setConfirmDeletePinIdx(idx)}
-                      className="p-2 min-w-[36px] min-h-[36px] rounded-lg text-[#C62828] hover:bg-rose-50 flex items-center justify-center cursor-pointer"
+                      className="p-2 min-w-[36px] min-h-[36px] rounded-full text-[#5A2A12] hover:bg-[#5A2A12]/10 flex items-center justify-center cursor-pointer"
                       aria-label="حذف الملاحظة الزمنية"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -506,8 +539,8 @@ function SubmissionReviewPanel({
       {/* Teacher Voice Feedback */}
       {!submission.audio_expired && (
         <div className="space-y-2">
-          <label className="block text-sm font-bold text-[#202B24]">
-            رد صوتي تصحيحي من الشيخ (اختياري)
+          <label className="block text-[15px] font-bold text-[#5A2A12]">
+            ملاحظة صوتية للشيخ (اختياري)
           </label>
           {submission.teacher_audio_url && !replyBlob && (
             <WaveformPlayer
@@ -521,127 +554,101 @@ function SubmissionReviewPanel({
         </div>
       )}
 
-      {/* Score + Written Notes */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
-        <div className="sm:col-span-1 space-y-1.5">
-          <label
-            htmlFor={`score-${submission.id}`}
-            className="block text-sm font-bold text-[#202B24]"
-          >
-            الدرجة (من 100)
-          </label>
-          <div className="relative">
-            <Award className="w-4 h-4 text-[#C6A334] absolute right-3 top-1/2 -translate-y-1/2" />
-            <input
-              id={`score-${submission.id}`}
-              type="number"
-              min={0}
-              max={100}
-              value={score}
-              onChange={(e) => setScore(Number(e.target.value) || 0)}
-              className="w-full pr-9 pl-3 py-2.5 min-h-[48px] rounded-xl border border-[#CFCBC0] focus:border-[#145B36] outline-none text-base font-mono font-extrabold text-center"
-            />
-          </div>
+      {/* Written Notes */}
+      <div className="space-y-1.5">
+        <label
+          htmlFor={`notes-${submission.id}`}
+          className="block text-[15px] font-bold text-[#5A2A12]"
+        >
+          ملاحظة مكتوبة للطالب
+        </label>
+        <textarea
+          id={`notes-${submission.id}`}
+          rows={3}
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          placeholder="اكتب توجيهاتك للطالب حول المخارج والصفات وأحكام التلاوة..."
+          className="w-full px-4 py-3 rounded-[16px] border border-[#EADFC4] bg-[#FFFDF6] focus:border-[#5E7040] outline-none text-[15px] text-[#35482A]"
+        />
+      </div>
+
+      {/* Grading Section (ممتاز / مقبول / يعيد التسجيل + الدرجة من 100) */}
+      <div className="space-y-3">
+        <h3 className="text-[15px] font-bold text-[#5A2A12]">التقييم</h3>
+        <div className="grid grid-cols-3 gap-2">
+          {(
+            [
+              { key: 'excellent', label: 'ممتاز', defaultScore: 95 },
+              { key: 'accepted', label: 'مقبول', defaultScore: 80 },
+              { key: 'revision', label: 'يعيد التسجيل', defaultScore: 50 },
+            ] as const
+          ).map((r) => (
+            <button
+              key={r.key}
+              type="button"
+              aria-pressed={ratingPreset === r.key}
+              onClick={() => {
+                setRatingPreset(r.key)
+                setScore(r.defaultScore)
+              }}
+              className={`px-3 py-2.5 min-h-[46px] rounded-[23px] text-[14px] font-semibold transition-colors cursor-pointer ${
+                ratingPreset === r.key
+                  ? 'bg-[#35482A] text-[#F6F1E3]'
+                  : 'bg-[#EADFC4] text-[#35482A] hover:opacity-90'
+              }`}
+            >
+              {r.label}
+            </button>
+          ))}
         </div>
 
-        <div className="sm:col-span-3 space-y-1.5">
+        <div className="flex items-center justify-between gap-3 bg-[#F6F1E3] border border-[#EADFC4] rounded-[16px] px-4 py-2.5">
           <label
-            htmlFor={`notes-${submission.id}`}
-            className="block text-sm font-bold text-[#202B24]"
+            htmlFor={`score-${submission.id}`}
+            className="text-[14px] font-semibold text-[#35482A] inline-flex items-center gap-1.5"
           >
-            ملاحظات مكتوبة للطالب
+            <Award className="w-4 h-4 text-[#5A2A12]" />
+            الدرجة (من 100)
           </label>
-          <textarea
-            id={`notes-${submission.id}`}
-            rows={3}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="اكتب توجيهاتك للطالب حول المخارج والصفات وأحكام التلاوة..."
-            className="w-full px-4 py-3 rounded-xl border border-[#CFCBC0] focus:border-[#145B36] outline-none text-sm sm:text-base"
+          <input
+            id={`score-${submission.id}`}
+            type="number"
+            min={0}
+            max={100}
+            value={score}
+            onChange={(e) => setScore(Number(e.target.value) || 0)}
+            className="w-24 px-3 py-1.5 min-h-[42px] rounded-[12px] border border-[#EADFC4] bg-[#FFFDF6] focus:border-[#5E7040] outline-none text-[16px] font-mono font-bold text-center text-[#35482A]"
           />
         </div>
       </div>
 
-      {/* Final Pre-Submission Review Summary */}
-      <div className="rounded-2xl bg-[#F8F7F3] border border-[#E5E2D9] p-4 space-y-2 text-xs sm:text-sm">
-        <p className="font-extrabold text-[#145B36]">
-          ملخص التصحيح قبل الإرسال:
-        </p>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[#526058]">
-          <span>
-            الدرجة:{' '}
-            <strong className="text-[#202B24] font-mono">
-              {Math.min(100, Math.max(0, Math.round(Number(score) || 0)))}/100
-            </strong>
-          </span>
-          <span>
-            ملاحظات زمنية:{' '}
-            <strong className="text-[#202B24]">{pins.length}</strong>
-          </span>
-          <span>
-            رد صوتي:{' '}
-            <strong className="text-[#202B24]">
-              {replyBlob
-                ? 'جديد جاهز للرفع'
-                : submission.teacher_audio_url
-                  ? 'موجود'
-                  : 'لا يوجد'}
-            </strong>
-          </span>
-          <span>
-            ملاحظة مكتوبة:{' '}
-            <strong className="text-[#202B24]">
-              {notes.trim() ? 'نعم' : 'لا يوجد'}
-            </strong>
-          </span>
-        </div>
-      </div>
-
-      {/* Submit Actions */}
-      <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-[#EFECE4]">
+      {/* Sticky Primary Approval Action (#5A2A12 Deep Brown — Faithful to Reference HTML) */}
+      <div className="sticky bottom-[72px] lg:bottom-3 z-20 pt-2">
         <button
           type="button"
           disabled={isSaving}
-          onClick={() => void handleSubmitReview('needs_revision')}
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[48px] rounded-xl border border-rose-300 bg-rose-50 text-[#8E1B1B] font-bold text-sm hover:bg-rose-100 disabled:opacity-60 transition-colors cursor-pointer"
+          onClick={() => {
+            const targetStatus =
+              ratingPreset === 'revision'
+                ? 'needs_revision'
+                : isFullReviewer
+                  ? 'approved'
+                  : 'supervisor_checked'
+            void handleSubmitReview(targetStatus)
+          }}
+          className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 min-h-[54px] rounded-[27px] bg-[#5A2A12] text-[#F6F1E3] font-semibold text-[15px] hover:opacity-95 disabled:opacity-60 transition-opacity shadow-md cursor-pointer"
         >
           {isSaving ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
+            <Loader2 className="w-5 h-5 animate-spin" />
           ) : (
-            <RotateCcw className="w-4 h-4" />
+            <CheckCircle2 className="w-5 h-5 text-[#F2BE82]" />
           )}
-          طلب إعادة التسليم
+          <span>
+            {ratingPreset === 'revision'
+              ? 'طلب إعادة التسجيل والانتقال للتالي'
+              : 'اعتمد وانتقل للتالي'}
+          </span>
         </button>
-
-        {isFullReviewer ? (
-          <button
-            type="button"
-            disabled={isSaving}
-            onClick={() => void handleSubmitReview('approved')}
-            className="inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[48px] rounded-xl bg-[#145B36] text-white font-bold text-sm hover:bg-[#1D7548] disabled:opacity-60 transition-colors shadow-xs cursor-pointer"
-          >
-            {isSaving ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <CheckCircle2 className="w-4 h-4 text-[#FDE68A]" />
-            )}
-            اعتماد التلاوة وحفظ التصحيح
-          </button>
-        ) : (
-          <button
-            type="button"
-            disabled={isSaving}
-            onClick={() => void handleSubmitReview('supervisor_checked')}
-            className="inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[48px] rounded-xl bg-sky-700 text-white font-bold text-sm hover:bg-sky-800 disabled:opacity-60 transition-colors shadow-xs cursor-pointer"
-          >
-            {isSaving ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <UserCheck className="w-4 h-4" />
-            )}
-            تمت المراجعة المبدئية
-          </button>
-        )}
       </div>
 
       <ConfirmDialog
@@ -667,7 +674,7 @@ export function ReviewDashboard({
 }: ReviewDashboardProps) {
   const { showToast } = useToast()
   const [section, setSection] = useState<'all_queue' | 'by_lesson' | 'grades'>(
-    'by_lesson'
+    'all_queue'
   )
   const [selectedChapterId, setSelectedChapterId] = useState<string>(
     () => chapters[0]?.id ?? 'all'
@@ -725,11 +732,14 @@ export function ReviewDashboard({
     if (!supabase) return
     setIsLoading(true)
 
+    const isAdminUser = currentUser.role === 'admin'
+    const myGender = currentUser.gender ?? 'male'
+
     const [subsRes, studentsRes, gradesRes, progressRes] = await Promise.all([
       supabase
         .from('submissions')
         .select(
-          '*, student:profiles!student_id(id, full_name, phone, points), lesson:lessons!lesson_id(id, title, level_order, chapter_id), reviewer:profiles!reviewed_by(id, full_name, role)'
+          '*, student:profiles!student_id(id, full_name, phone, points, gender), lesson:lessons!lesson_id(id, title, level_order, chapter_id), reviewer:profiles!reviewed_by(id, full_name, role, gender)'
         )
         .order('created_at', { ascending: true }),
       supabase
@@ -741,7 +751,7 @@ export function ReviewDashboard({
       supabase
         .from('student_grades')
         .select(
-          '*, student:profiles!student_id(id, full_name, phone, points), lesson:lessons!lesson_id(id, title, level_order, chapter_id), grader:profiles!graded_by(id, full_name, role)'
+          '*, student:profiles!student_id(id, full_name, phone, points, gender), lesson:lessons!lesson_id(id, title, level_order, chapter_id), grader:profiles!graded_by(id, full_name, role, gender)'
         )
         .order('graded_at', { ascending: false }),
       supabase.from('lesson_progress').select('*'),
@@ -750,19 +760,34 @@ export function ReviewDashboard({
     if (subsRes.error) {
       showToast(`تعذر تحميل التلاوات: ${subsRes.error.message}`, 'error')
     } else if (subsRes.data) {
-      setSubmissions(subsRes.data as unknown as Submission[])
+      const rawSubs = subsRes.data as unknown as Submission[]
+      setSubmissions(
+        isAdminUser
+          ? rawSubs
+          : rawSubs.filter((s) => (s.student?.gender ?? 'male') === myGender)
+      )
     }
     if (!studentsRes.error && studentsRes.data) {
-      setStudents(studentsRes.data as Profile[])
+      const rawStudents = studentsRes.data as Profile[]
+      setStudents(
+        isAdminUser
+          ? rawStudents
+          : rawStudents.filter((st) => (st.gender ?? 'male') === myGender)
+      )
     }
     if (!gradesRes.error && gradesRes.data) {
-      setAllGrades(gradesRes.data as unknown as StudentGrade[])
+      const rawGrades = gradesRes.data as unknown as StudentGrade[]
+      setAllGrades(
+        isAdminUser
+          ? rawGrades
+          : rawGrades.filter((g) => (g.student?.gender ?? 'male') === myGender)
+      )
     }
     if (!progressRes.error && progressRes.data) {
       setAllProgress(progressRes.data as LessonProgress[])
     }
     setIsLoading(false)
-  }, [showToast])
+  }, [showToast, currentUser.role, currentUser.gender])
 
   useEffect(() => {
     void fetchData()
@@ -1316,26 +1341,8 @@ export function ReviewDashboard({
         />
       </div>
 
-      {/* Mode Switcher Tabs */}
-      <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-[#E5E2D9] shadow-2xs w-fit">
-        <button
-          type="button"
-          onClick={() =>
-            guardUnsavedReview(() => {
-              setSection('by_lesson')
-              setSelectedId(null)
-            })
-          }
-          className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
-            section === 'by_lesson'
-              ? 'bg-[#145B36] text-white'
-              : 'text-[#526058] hover:bg-slate-100'
-          }`}
-        >
-          <Layers className="w-4 h-4" />
-          التصحيح حسب الباب والدرس
-        </button>
-
+      {/* Mode Switcher Pills (Faithful to screen_2_Correction.html) */}
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() =>
@@ -1344,14 +1351,32 @@ export function ReviewDashboard({
               setSelectedId(null)
             })
           }
-          className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
+          className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-[22px] text-[14px] font-semibold transition-colors cursor-pointer ${
             section === 'all_queue'
-              ? 'bg-[#145B36] text-white'
-              : 'text-[#526058] hover:bg-slate-100'
+              ? 'bg-[#35482A] text-[#F6F1E3]'
+              : 'bg-[#EADFC4] text-[#35482A] hover:opacity-90'
           }`}
         >
           <ListFilter className="w-4 h-4" />
-          كل الواجبات المرسلة ({submissions.length})
+          كل المنتظر ({globalStats.pendingCount})
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            guardUnsavedReview(() => {
+              setSection('by_lesson')
+              setSelectedId(null)
+            })
+          }
+          className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-[22px] text-[14px] font-semibold transition-colors cursor-pointer ${
+            section === 'by_lesson'
+              ? 'bg-[#35482A] text-[#F6F1E3]'
+              : 'bg-[#EADFC4] text-[#35482A] hover:opacity-90'
+          }`}
+        >
+          <Layers className="w-4 h-4" />
+          حسب الباب والدرس
         </button>
 
         <button
@@ -1362,10 +1387,10 @@ export function ReviewDashboard({
               setSelectedId(null)
             })
           }
-          className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
+          className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-[22px] text-[14px] font-semibold transition-colors cursor-pointer ${
             section === 'grades'
-              ? 'bg-[#145B36] text-white'
-              : 'text-[#526058] hover:bg-slate-100'
+              ? 'bg-[#35482A] text-[#F6F1E3]'
+              : 'bg-[#EADFC4] text-[#35482A] hover:opacity-90'
           }`}
         >
           <FileSpreadsheet className="w-4 h-4" />

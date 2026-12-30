@@ -60,6 +60,7 @@ AS $$
 DECLARE
   v_full_name TEXT;
   v_phone TEXT;
+  v_gender TEXT;
 BEGIN
   v_full_name := LEFT(
     COALESCE(
@@ -74,13 +75,19 @@ BEGIN
     SPLIT_PART(COALESCE(NEW.email, ''), '@', 1)
   );
 
+  v_gender := CASE
+    WHEN LOWER(TRIM(COALESCE(NEW.raw_user_meta_data->>'gender', ''))) = 'female' THEN 'female'
+    ELSE 'male'
+  END;
+
   -- SECURITY: Always enforce 'student' role on signup; never trust client metadata for role!
   -- Only an authenticated Admin can promote roles via protected UPDATE on public.profiles.
-  INSERT INTO public.profiles (id, full_name, phone, role, assigned_teacher_id)
-  VALUES (NEW.id, v_full_name, v_phone, 'student', NULL)
+  INSERT INTO public.profiles (id, full_name, phone, role, gender, assigned_teacher_id)
+  VALUES (NEW.id, v_full_name, v_phone, 'student', v_gender, NULL)
   ON CONFLICT (id) DO UPDATE
     SET full_name = EXCLUDED.full_name,
-        phone = EXCLUDED.phone;
+        phone = EXCLUDED.phone,
+        gender = EXCLUDED.gender;
 
   RETURN NEW;
 END;
@@ -113,8 +120,9 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  -- Non-admins can NEVER modify role, active status, phone, teacher assignment, or streak columns directly
+  -- Non-admins can NEVER modify role, gender, active status, phone, teacher assignment, or streak columns directly
   NEW.role := OLD.role;
+  NEW.gender := OLD.gender;
   NEW.is_active := OLD.is_active;
   NEW.phone := OLD.phone;
   NEW.assigned_teacher_id := OLD.assigned_teacher_id;
@@ -840,7 +848,7 @@ CREATE TRIGGER trg_notify_new_lesson
   FOR EACH ROW
   EXECUTE FUNCTION public.notify_chapter_subscribers_on_new_lesson();
 
--- Trigger 2: Notify Sheikhs, Supervisors & Admins when a student records a submission
+-- Trigger 2: Notify Matching-Gender Sheikhs/Female Teachers, Supervisors & Admins when a student records a submission
 CREATE OR REPLACE FUNCTION public.notify_staff_on_new_submission()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -849,22 +857,36 @@ SET search_path = public
 AS $$
 DECLARE
   v_student_name TEXT;
+  v_student_gender TEXT;
   v_lesson_title TEXT;
 BEGIN
-  SELECT full_name INTO v_student_name FROM public.profiles WHERE id = NEW.student_id;
+  SELECT full_name, COALESCE(gender, 'male')
+  INTO v_student_name, v_student_gender
+  FROM public.profiles
+  WHERE id = NEW.student_id;
+
   SELECT title INTO v_lesson_title FROM public.lessons WHERE id = NEW.lesson_id;
 
   INSERT INTO public.notifications (recipient_id, title, message, type, related_id)
   SELECT
     p.id,
     'تلاوة جديدة بانتظار المراجعة',
-    'سجّل الطالب «' || COALESCE(v_student_name, 'طالب') || '» تلاوته في «' || COALESCE(v_lesson_title, 'الدرس') || '».',
+    CASE WHEN v_student_gender = 'female'
+      THEN 'سجّلت الطالبة «' || COALESCE(v_student_name, 'طالبة') || '» تلاوتها في «' || COALESCE(v_lesson_title, 'الواجب') || '».'
+      ELSE 'سجّل الطالب «' || COALESCE(v_student_name, 'طالب') || '» تلاوته في «' || COALESCE(v_lesson_title, 'الواجب') || '».'
+    END,
     'new_submission',
     NEW.id::TEXT
   FROM public.profiles p
-  WHERE p.role IN ('teacher', 'supervisor', 'admin')
-    AND p.is_active = true
-    AND p.id <> NEW.student_id;
+  WHERE p.is_active = true
+    AND p.id <> NEW.student_id
+    AND (
+      p.role = 'admin'
+      OR (
+        p.role IN ('teacher', 'supervisor')
+        AND COALESCE(p.gender, 'male') = v_student_gender
+      )
+    );
 
   RETURN NEW;
 END;
@@ -918,21 +940,27 @@ BEGIN
     NEW.id::TEXT
   );
 
-  -- Notify Sheikhs & Admins when a submission is reviewed (especially supervisor_checked or completed)
+  -- Notify Matching-Gender Teachers & Admins when a submission is reviewed
   INSERT INTO public.notifications (recipient_id, title, message, type, related_id)
   SELECT
     p.id,
     CASE WHEN NEW.status = 'supervisor_checked'
-      THEN 'تلاوة جاهزة لاعتماد الشيخ'
-      ELSE 'تم تصحيح تلاوة طالب'
+      THEN 'تلاوة جاهزة للاعتماد'
+      ELSE 'تم تصحيح تلاوة'
     END,
-    'قام ' || COALESCE(v_reviewer_name, 'المصحح') || ' بتصحيح تلاوة «' || COALESCE(v_student_name, 'طالب') || '» في «' || COALESCE(v_lesson_title, 'الدرس') || '» (' || v_status_text || ').',
+    'قام ' || COALESCE(v_reviewer_name, 'المصحح') || ' بتصحيح تلاوة «' || COALESCE(v_student_name, 'طالب') || '» في «' || COALESCE(v_lesson_title, 'الواجب') || '» (' || v_status_text || ').',
     'submission_reviewed',
     NEW.id::TEXT
   FROM public.profiles p
-  WHERE p.role IN ('teacher', 'admin')
-    AND p.is_active = true
-    AND p.id <> COALESCE(NEW.reviewed_by, '00000000-0000-0000-0000-000000000000'::UUID);
+  WHERE p.is_active = true
+    AND p.id <> COALESCE(NEW.reviewed_by, '00000000-0000-0000-0000-000000000000'::UUID)
+    AND (
+      p.role = 'admin'
+      OR (
+        p.role = 'teacher'
+        AND COALESCE(p.gender, 'male') = COALESCE((SELECT gender FROM public.profiles WHERE id = NEW.student_id), 'male')
+      )
+    );
 
   RETURN NEW;
 END;
@@ -1731,3 +1759,13 @@ $$;
 -- 2) التحقق من تشفير كلمات المرور (Bcrypt Hashing $2a$10$...):
 -- لا تُحفظ أي كلمة مرور كنص عادي إطلاقاً؛ بل تُشفّر تلقائياً بخوارزمية Bcrypt مع Salt عشوائي في auth.users:
 -- SELECT id, encrypted_password FROM auth.users LIMIT 5;
+
+-- ============================================================================
+-- 13. GENDER SEGREGATION MIGRATION (Male Sheikhs / Female Teachers Routing)
+-- ============================================================================
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT 'male'
+  CHECK (gender IN ('male', 'female'));
+
+CREATE INDEX IF NOT EXISTS idx_profiles_gender_role
+  ON public.profiles (role, gender);

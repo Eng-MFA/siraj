@@ -49,8 +49,8 @@ export function ConfirmDialog({
       aria-describedby="confirm-dialog-description"
     >
       <div
-        className={`bg-white rounded-3xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl border-2 space-y-4 ${
-          isDanger ? 'border-rose-200' : 'border-amber-300'
+        className={`bg-[#FFFDF6] rounded-[20px] max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-xl border space-y-4 ${
+          isDanger ? 'border-[#5A2A12]/35' : 'border-[#EADFC4]'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
@@ -59,15 +59,15 @@ export function ConfirmDialog({
             <div
               className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
                 isDanger
-                  ? 'bg-rose-50 text-[#C62828]'
-                  : 'bg-amber-50 text-[#B4690E]'
+                  ? 'bg-[#5A2A12]/10 text-[#5A2A12]'
+                  : 'bg-[#F2BE82]/35 text-[#5A2A12]'
               }`}
             >
               <AlertTriangle className="w-5 h-5" />
             </div>
             <h2
               id="confirm-dialog-title"
-              className="text-base sm:text-lg font-extrabold text-[#202B24]"
+              className="font-display text-lg font-bold text-[#5A2A12]"
             >
               {title}
             </h2>
@@ -77,7 +77,7 @@ export function ConfirmDialog({
             type="button"
             disabled={isLoading}
             onClick={onCancel}
-            className="p-2 min-w-[40px] min-h-[40px] rounded-xl hover:bg-slate-100 text-[#526058] flex items-center justify-center disabled:opacity-50"
+            className="p-2 min-w-[40px] min-h-[40px] rounded-full hover:bg-[#EADFC4]/60 text-[#5E7040] flex items-center justify-center disabled:opacity-50 cursor-pointer"
             aria-label="إغلاق"
           >
             <X className="w-4 h-4" />
@@ -86,7 +86,7 @@ export function ConfirmDialog({
 
         <p
           id="confirm-dialog-description"
-          className="text-sm text-[#526058] leading-relaxed"
+          className="text-[14px] text-[#5E7040] leading-relaxed"
         >
           {description}
         </p>
@@ -96,7 +96,7 @@ export function ConfirmDialog({
             type="button"
             disabled={isLoading}
             onClick={onCancel}
-            className="px-5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 bg-white text-[#202B24] text-sm font-bold hover:bg-slate-50 transition-colors disabled:opacity-50 cursor-pointer"
+            className="px-5 py-2.5 min-h-[46px] rounded-[23px] bg-[#EADFC4] text-[#35482A] text-[14px] font-semibold hover:opacity-90 transition-opacity disabled:opacity-50 cursor-pointer"
           >
             {cancelLabel}
           </button>
@@ -105,10 +105,8 @@ export function ConfirmDialog({
             type="button"
             disabled={isLoading}
             onClick={onConfirm}
-            className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl text-white text-sm font-bold transition-colors disabled:opacity-60 cursor-pointer ${
-              isDanger
-                ? 'bg-[#C62828] hover:bg-[#a61f1f]'
-                : 'bg-[#B4690E] hover:bg-[#96550a]'
+            className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[46px] rounded-[23px] text-[#F6F1E3] text-[14px] font-semibold transition-opacity hover:opacity-95 disabled:opacity-60 cursor-pointer ${
+              isDanger ? 'bg-[#5A2A12]' : 'bg-[#35482A]'
             }`}
           >
             {isLoading && <Loader2 className="w-4 h-4 animate-spin" />}

@@ -36,6 +36,7 @@ import { SetupGuideCard } from './components/SetupGuideCard'
 import { SharePlatformModal } from './components/SharePlatformModal'
 import { ToastProvider, useToast } from './components/ToastProvider'
 import { ConfirmDialog } from './components/ui/ConfirmDialog'
+import { OfflineBanner } from './components/ui/OfflineBanner'
 import { PageLoadingSkeleton } from './components/ui/Primitives'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import type {
@@ -50,8 +51,8 @@ import type {
 import {
   buildLatestSubmissionMap,
   getAssignmentPrerequisiteStatus,
+  getGenderedRoleLabel,
   isAssignmentItem,
-  ROLE_META,
 } from './utils/formatters'
 
 // Lazy-load heavier staff/management bundles for faster initial load (Phase 10)
@@ -621,7 +622,6 @@ function SirajPlatform() {
     profile?.role === 'admin'
   const isTeacher = profile?.role === 'teacher'
   const isAdmin = profile?.role === 'admin'
-  const isStudent = profile?.role === 'student'
 
   const effectiveView: ActiveView =
     activeView === 'admin' && !isAdmin
@@ -637,268 +637,407 @@ function SirajPlatform() {
             ? 'home'
             : activeView
 
+  const isGuestLanding = !profile && effectiveView === 'home'
+
+  const sidebarNavClass = (active: boolean) =>
+    `w-full flex items-center justify-between gap-2.5 px-4 py-3 min-h-[46px] rounded-[20px] text-[15px] font-semibold transition-colors cursor-pointer ${
+      active
+        ? 'bg-[#35482A] text-[#F6F1E3]'
+        : 'text-[#35482A] hover:bg-[#EADFC4]/60'
+    }`
+
+  const mobileNavClass = (active: boolean) =>
+    `relative flex flex-col items-center justify-center gap-0.5 py-2 px-2 min-h-[48px] rounded-[20px] text-[13px] font-semibold transition-colors cursor-pointer ${
+      active
+        ? 'bg-[#35482A] text-[#F6F1E3]'
+        : 'text-[#35482A] hover:bg-[#EADFC4]/45'
+    }`
+
   return (
-    <div className="min-h-screen islamic-watermark flex flex-col safe-app-pb">
+    <div className="min-h-screen siraj-canvas flex flex-col lg:flex-row safe-app-pb">
       {/* Keyboard Skip Link */}
       <a href="#main-content" className="skip-link">
         تخطي إلى المحتوى الرئيسي
       </a>
 
-      {/* Top Sticky Header */}
-      <header className="sticky top-0 z-30 safe-header bg-white/95 backdrop-blur-md border-b border-[#C6A334]/30 shadow-2xs">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 sm:h-18 flex items-center justify-between gap-2 sm:gap-3">
-          <button
-            type="button"
-            onClick={() => navigateTo('home')}
-            className="text-right cursor-pointer shrink-0"
-            title="العودة إلى الرئيسية"
-          >
-            <BrandLogo size="sm" showSubtitle />
-          </button>
-
-          {/* Desktop Navigation */}
-          <nav
-            aria-label="التنقل الرئيسي"
-            className="hidden lg:flex items-center gap-1 bg-[#F8F7F3] p-1 rounded-2xl border border-[#E5E2D9]"
-          >
+      {/* Desktop Sidebar (Role-organized, hidden on guest landing for clean full-width hero) */}
+      {!isGuestLanding && (
+        <aside
+          aria-label="القائمة الجانبية"
+          className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 sticky top-0 h-dvh siraj-glass border-l border-[#EADFC4] p-4 justify-between z-20"
+        >
+          <div className="space-y-6 overflow-y-auto">
             <button
               type="button"
               onClick={() => navigateTo('home')}
-              aria-current={effectiveView === 'home' ? 'page' : undefined}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
-                effectiveView === 'home'
-                  ? 'bg-[#145B36] text-white'
-                  : 'text-[#202B24] hover:bg-white'
-              }`}
+              className="text-right cursor-pointer px-1 pt-1"
+              title="العودة إلى الرئيسية"
             >
-              <Home className="w-4 h-4" />
-              الرئيسية
+              <BrandLogo size="sm" showSubtitle />
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                runGuardedNav(() => {
-                  setLessonsResetKey((k) => k + 1)
-                  setActiveView('lessons')
-                  syncHash('lessons')
-                })
-              }}
-              aria-current={effectiveView === 'lessons' ? 'page' : undefined}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
-                effectiveView === 'lessons'
-                  ? 'bg-[#145B36] text-white'
-                  : 'text-[#202B24] hover:bg-white'
-              }`}
-            >
-              <BookOpen className="w-4 h-4" />
-              الدروس
-            </button>
-
-            <button
-              type="button"
-              onClick={() => navigateTo('assignments')}
-              aria-current={
-                effectiveView === 'assignments' ? 'page' : undefined
-              }
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
-                effectiveView === 'assignments'
-                  ? 'bg-[#145B36] text-white'
-                  : 'text-[#202B24] hover:bg-white'
-              }`}
-            >
-              <Mic className="w-4 h-4" />
-              الواجبات
-              {requiredAssignmentsCount > 0 && (
-                <span
-                  className={`px-1.5 py-0.5 rounded-full text-[11px] font-extrabold ${
-                    effectiveView === 'assignments'
-                      ? 'bg-[#C6A334] text-[#202B24]'
-                      : 'bg-rose-100 text-[#C62828]'
-                  }`}
-                >
-                  {requiredAssignmentsCount}
+            <nav aria-label="التنقل الرئيسي" className="space-y-1.5">
+              <button
+                type="button"
+                onClick={() => navigateTo('home')}
+                aria-current={effectiveView === 'home' ? 'page' : undefined}
+                className={sidebarNavClass(effectiveView === 'home')}
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <Home className="w-5 h-5 shrink-0" />
+                  <span>الرئيسية</span>
                 </span>
+              </button>
+
+              {profile && isAdmin ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenAdminTab('staff')}
+                    aria-current={effectiveView === 'admin' ? 'page' : undefined}
+                    className={sidebarNavClass(effectiveView === 'admin')}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <Shield className="w-5 h-5 shrink-0" />
+                      <span>الإدارة</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('review')}
+                    aria-current={effectiveView === 'review' ? 'page' : undefined}
+                    className={sidebarNavClass(effectiveView === 'review')}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <ClipboardCheck className="w-5 h-5 shrink-0" />
+                      <span>التصحيح</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('curriculum')}
+                    aria-current={effectiveView === 'curriculum' ? 'page' : undefined}
+                    className={sidebarNavClass(effectiveView === 'curriculum')}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <Layers className="w-5 h-5 shrink-0" />
+                      <span>المنهج</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      runGuardedNav(() => {
+                        setLessonsResetKey((k) => k + 1)
+                        setActiveView('lessons')
+                        syncHash('lessons')
+                      })
+                    }}
+                    aria-current={effectiveView === 'lessons' ? 'page' : undefined}
+                    className={sidebarNavClass(effectiveView === 'lessons')}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <BookOpen className="w-5 h-5 shrink-0" />
+                      <span>الأبواب والدروس</span>
+                    </span>
+                  </button>
+                </>
+              ) : profile && isTeacher ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('review')}
+                    aria-current={effectiveView === 'review' ? 'page' : undefined}
+                    className={sidebarNavClass(effectiveView === 'review')}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <ClipboardCheck className="w-5 h-5 shrink-0" />
+                      <span>التصحيح</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('curriculum')}
+                    aria-current={effectiveView === 'curriculum' ? 'page' : undefined}
+                    className={sidebarNavClass(effectiveView === 'curriculum')}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <Layers className="w-5 h-5 shrink-0" />
+                      <span>المنهج</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('announcements')}
+                    aria-current={effectiveView === 'announcements' ? 'page' : undefined}
+                    className={sidebarNavClass(effectiveView === 'announcements')}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <Megaphone className="w-5 h-5 shrink-0" />
+                      <span>التنويهات</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      runGuardedNav(() => {
+                        setLessonsResetKey((k) => k + 1)
+                        setActiveView('lessons')
+                        syncHash('lessons')
+                      })
+                    }}
+                    aria-current={effectiveView === 'lessons' ? 'page' : undefined}
+                    className={sidebarNavClass(effectiveView === 'lessons')}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <BookOpen className="w-5 h-5 shrink-0" />
+                      <span>عرض الأبواب</span>
+                    </span>
+                  </button>
+                </>
+              ) : profile && canReview ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('review')}
+                    aria-current={effectiveView === 'review' ? 'page' : undefined}
+                    className={sidebarNavClass(effectiveView === 'review')}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <ClipboardCheck className="w-5 h-5 shrink-0" />
+                      <span>التصحيح</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      runGuardedNav(() => {
+                        setLessonsResetKey((k) => k + 1)
+                        setActiveView('lessons')
+                        syncHash('lessons')
+                      })
+                    }}
+                    aria-current={effectiveView === 'lessons' ? 'page' : undefined}
+                    className={sidebarNavClass(effectiveView === 'lessons')}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <BookOpen className="w-5 h-5 shrink-0" />
+                      <span>الدروس</span>
+                    </span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      runGuardedNav(() => {
+                        setLessonsResetKey((k) => k + 1)
+                        setActiveView('lessons')
+                        syncHash('lessons')
+                      })
+                    }}
+                    aria-current={effectiveView === 'lessons' ? 'page' : undefined}
+                    className={sidebarNavClass(effectiveView === 'lessons')}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <BookOpen className="w-5 h-5 shrink-0" />
+                      <span>الدروس</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('assignments')}
+                    aria-current={
+                      effectiveView === 'assignments' ||
+                      effectiveView === 'corrections'
+                        ? 'page'
+                        : undefined
+                    }
+                    className={sidebarNavClass(
+                      effectiveView === 'assignments' ||
+                        effectiveView === 'corrections'
+                    )}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <Mic className="w-5 h-5 shrink-0" />
+                      <span>الواجبات</span>
+                    </span>
+                    {requiredAssignmentsCount > 0 && (
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[13px] font-bold ${
+                          effectiveView === 'assignments' ||
+                          effectiveView === 'corrections'
+                            ? 'bg-[#F2BE82] text-[#35482A]'
+                            : 'bg-[#EADFC4] text-[#5A2A12]'
+                        }`}
+                      >
+                        {requiredAssignmentsCount}
+                      </span>
+                    )}
+                  </button>
+                </>
               )}
-            </button>
 
-            {profile && isStudent && (
-              <button
-                type="button"
-                onClick={() => navigateTo('corrections')}
-                aria-current={
-                  effectiveView === 'corrections' ? 'page' : undefined
-                }
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
-                  effectiveView === 'corrections'
-                    ? 'bg-[#145B36] text-white'
-                    : 'text-[#202B24] hover:bg-white'
-                }`}
-              >
-                <ClipboardCheck className="w-4 h-4" />
-                تصحيحاتي
-              </button>
-            )}
-
-            {canReview && (
-              <button
-                type="button"
-                onClick={() => navigateTo('review')}
-                aria-current={effectiveView === 'review' ? 'page' : undefined}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
-                  effectiveView === 'review'
-                    ? 'bg-[#145B36] text-white'
-                    : 'text-[#202B24] hover:bg-white'
-                }`}
-              >
-                <ClipboardCheck className="w-4 h-4" />
-                التصحيح
-              </button>
-            )}
-
-            {isTeacher && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => navigateTo('curriculum')}
-                  aria-current={
-                    effectiveView === 'curriculum' ? 'page' : undefined
-                  }
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
-                    effectiveView === 'curriculum'
-                      ? 'bg-[#145B36] text-white'
-                      : 'text-[#202B24] hover:bg-white'
-                  }`}
-                >
-                  <Layers className="w-4 h-4" />
-                  المنهج
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigateTo('announcements')}
-                  aria-current={
-                    effectiveView === 'announcements' ? 'page' : undefined
-                  }
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
-                    effectiveView === 'announcements'
-                      ? 'bg-[#145B36] text-white'
-                      : 'text-[#202B24] hover:bg-white'
-                  }`}
-                >
-                  <Megaphone className="w-4 h-4" />
-                  التنويهات
-                </button>
-              </>
-            )}
-
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => handleOpenAdminTab('staff')}
-                aria-current={effectiveView === 'admin' ? 'page' : undefined}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
-                  effectiveView === 'admin'
-                    ? 'bg-[#145B36] text-white'
-                    : 'text-[#202B24] hover:bg-white'
-                }`}
-              >
-                <Shield className="w-4 h-4" />
-                الإدارة
-              </button>
-            )}
-          </nav>
-
-          {/* Header Actions: Share + Notifications + Install + Auth/Profile */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Universal Share Button — available across ALL accounts & screens */}
-            <button
-              type="button"
-              onClick={() => setShareModalOpen(true)}
-              aria-label="مشاركة منصة سراج"
-              title="مشاركة منصة سراج مع الآخرين"
-              className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 min-w-[42px] min-h-[42px] rounded-xl text-xs sm:text-sm font-bold text-[#145B36] bg-amber-50/90 hover:bg-amber-100 border border-[#C6A334]/55 transition-colors cursor-pointer shrink-0"
-            >
-              <Share2 className="w-4 h-4 text-[#C6A334]" />
-              <span className="hidden sm:inline">مشاركة</span>
-            </button>
-
-            {profile && profile.is_active && (
-              <NotificationsBell
-                userId={profile.id}
-                onNavigateFromNotification={handleNavigateFromNotification}
-              />
-            )}
-
-            {canShowInstall && (
-              <button
-                type="button"
-                onClick={handleInstallClick}
-                aria-label="تثبيت تطبيق سراج"
-                className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 min-w-[42px] min-h-[42px] rounded-xl bg-amber-50 border border-[#C6A334]/55 text-[#8B6914] font-bold text-xs sm:text-sm hover:bg-amber-100 transition-colors cursor-pointer shrink-0"
-              >
-                <Download className="w-4 h-4" />
-                <span className="hidden xl:inline">تثبيت التطبيق</span>
-              </button>
-            )}
-
-            {isInitializing ? (
-              <div className="w-24 h-10 rounded-xl bg-slate-100 animate-pulse" />
-            ) : profile ? (
-              <div className="flex items-center gap-1.5">
+              {profile && (
                 <button
                   type="button"
                   onClick={() => navigateTo('profile')}
-                  aria-label="حسابي والملف الشخصي"
-                  title="حسابي وتعديل كلمة المرور"
-                  className={`hidden sm:inline-flex items-center gap-2 px-3 py-1.5 min-h-[42px] rounded-xl border transition-colors cursor-pointer ${
-                    effectiveView === 'profile'
-                      ? 'bg-[#145B36] text-white border-[#145B36]'
-                      : 'bg-[#F8F7F3] border-[#E5E2D9] hover:border-[#C6A334]'
-                  }`}
+                  aria-current={effectiveView === 'profile' ? 'page' : undefined}
+                  className={sidebarNavClass(effectiveView === 'profile')}
                 >
-                  <UserCircle2 className="w-4 h-4 text-[#C6A334] shrink-0" />
-                  <span className="text-xs sm:text-sm font-bold max-w-[120px] truncate">
-                    {profile.full_name}
-                  </span>
-                  <span
-                    className={`hidden xl:inline px-2 py-0.5 rounded-full text-[11px] font-bold border ${
-                      ROLE_META[profile.role].badgeClass
-                    }`}
-                  >
-                    {ROLE_META[profile.role].label}
+                  <span className="inline-flex items-center gap-2.5">
+                    <UserCircle2 className="w-5 h-5 shrink-0" />
+                    <span>حسابي</span>
                   </span>
                 </button>
+              )}
+            </nav>
+          </div>
 
+          {/* Sidebar Footer: User summary + quick actions */}
+          <div className="pt-4 border-t border-[#EADFC4] space-y-2.5">
+            {profile && (
+              <div className="px-3 py-2.5 rounded-[16px] bg-[#F6F1E3] border border-[#EADFC4]">
+                <p className="text-[14px] font-bold text-[#35482A] truncate">
+                  {profile.full_name}
+                </p>
+                <p className="text-[13px] text-[#5E7040]">
+                  {getGenderedRoleLabel(profile.role, profile.gender)}
+                </p>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShareModalOpen(true)}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[44px] rounded-[22px] bg-[#EADFC4] text-[#35482A] text-[13px] font-semibold hover:opacity-90 cursor-pointer"
+              >
+                <Share2 className="w-4 h-4" />
+                مشاركة
+              </button>
+
+              {profile ? (
                 <button
                   type="button"
                   onClick={() => runGuardedNav(() => void handleLogout())}
                   aria-label="تسجيل الخروج"
                   title="تسجيل الخروج"
-                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 min-w-[42px] min-h-[42px] rounded-xl border border-[#DFDBD0] bg-white text-[#202B24] hover:bg-rose-50 hover:text-[#C62828] hover:border-rose-300 text-xs sm:text-sm font-bold transition-colors cursor-pointer shrink-0"
+                  className="inline-flex items-center justify-center px-3 py-2 min-w-[44px] min-h-[44px] rounded-[22px] border border-[#EADFC4] bg-[#FFFDF6] text-[#5A2A12] hover:bg-[#5A2A12] hover:text-[#F6F1E3] transition-colors cursor-pointer"
                 >
                   <LogOut className="w-4 h-4" />
-                  <span className="hidden xl:inline">خروج</span>
                 </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => openAuth('login')}
-                className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 min-h-[42px] rounded-xl bg-[#145B36] text-white font-bold text-xs sm:text-sm hover:bg-[#1D7548] transition-colors shadow-2xs cursor-pointer shrink-0"
-              >
-                <LogIn className="w-4 h-4 text-[#FDE68A]" />
-                <span>دخول</span>
-              </button>
-            )}
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => openAuth('login')}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[44px] rounded-[22px] bg-[#35482A] text-[#F6F1E3] text-[13px] font-semibold cursor-pointer"
+                >
+                  <LogIn className="w-4 h-4" />
+                  دخول
+                </button>
+              )}
+            </div>
           </div>
-        </div>
-      </header>
+        </aside>
+      )}
 
-      {/* Main Content */}
-      <main
-        id="main-content"
-        className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 py-5 sm:py-7 space-y-6"
-      >
+      {/* Main Column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Clean Minimal Top Header */}
+        <header
+          className={`sticky top-0 z-30 safe-header siraj-glass border-b border-[#EADFC4]/80 ${
+            !isGuestLanding ? 'lg:border-b lg:border-[#EADFC4]/60' : ''
+          }`}
+        >
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2.5">
+            <button
+              type="button"
+              onClick={() => navigateTo('home')}
+              className={`text-right cursor-pointer shrink-0 ${
+                !isGuestLanding ? 'lg:hidden' : ''
+              }`}
+              title="العودة إلى الرئيسية"
+            >
+              <BrandLogo size="sm" />
+            </button>
+
+            {/* Desktop breadcrumb/title cue when sidebar is visible */}
+            {!isGuestLanding && (
+              <div className="hidden lg:flex items-center gap-2 text-[14px] font-semibold text-[#5E7040]">
+                <span>منصة سراج لتعليم القرآن الكريم وأحكام التجويد</span>
+              </div>
+            )}
+
+            {/* Header Utility Actions */}
+            <div className="flex items-center gap-2">
+              {!isGuestLanding && (
+                <button
+                  type="button"
+                  onClick={() => setShareModalOpen(true)}
+                  aria-label="مشاركة منصة سراج"
+                  title="مشاركة منصة سراج مع الآخرين"
+                  className="lg:hidden inline-flex items-center justify-center px-2.5 min-w-[44px] min-h-[44px] rounded-[22px] bg-[#EADFC4] text-[#35482A] hover:opacity-90 transition-opacity cursor-pointer shrink-0"
+                >
+                  <Share2 className="w-4 h-4" />
+                </button>
+              )}
+
+              {profile && profile.is_active && (
+                <NotificationsBell
+                  userId={profile.id}
+                  onNavigateFromNotification={handleNavigateFromNotification}
+                />
+              )}
+
+              {canShowInstall && (
+                <button
+                  type="button"
+                  onClick={handleInstallClick}
+                  aria-label="تثبيت تطبيق سراج"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 min-w-[44px] min-h-[44px] rounded-[22px] bg-[#EADFC4] text-[#35482A] font-semibold text-[13px] hover:opacity-90 transition-opacity cursor-pointer shrink-0"
+                >
+                  <Download className="w-4 h-4" />
+                  <span className="hidden sm:inline">تثبيت التطبيق</span>
+                </button>
+              )}
+
+              {isInitializing ? (
+                <div className="w-20 h-10 rounded-[22px] bg-[#EADFC4]/60 animate-pulse" />
+              ) : profile ? (
+                <button
+                  type="button"
+                  onClick={() => runGuardedNav(() => void handleLogout())}
+                  aria-label="تسجيل الخروج"
+                  title="تسجيل الخروج"
+                  className="lg:hidden inline-flex items-center justify-center px-3 min-w-[44px] min-h-[44px] rounded-[22px] bg-[#EADFC4] text-[#35482A] text-[13px] font-semibold cursor-pointer shrink-0"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => openAuth('login')}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 min-h-[46px] rounded-[23px] bg-[#EADFC4] text-[#35482A] font-semibold text-[15px] hover:opacity-90 transition-opacity cursor-pointer shrink-0"
+                >
+                  <span>دخول</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Main Content */}
+        <main
+          id="main-content"
+          className={`flex-1 w-full mx-auto space-y-5 ${
+            isGuestLanding
+              ? 'max-w-5xl px-4 sm:px-6 pb-8'
+              : 'max-w-5xl px-4 sm:px-6 py-5 sm:py-7'
+          }`}
+        >
+          <OfflineBanner />
         <PwaInstallBanner
           hasNativePrompt={hasNativePrompt}
           isIos={isIos}
@@ -1068,20 +1207,18 @@ function SirajPlatform() {
         )}
       </main>
 
-      {/* Sticky Mobile Bottom Navigation (Max 5 well-spaced items — zero overflow!) */}
+      {/* Sticky Mobile Bottom Navigation (Strictly 4 items max — faithful to reference HTML) */}
       <nav
         aria-label="شريط التنقل السفلي"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 safe-bottom-nav bg-white/95 backdrop-blur-md border-t border-[#E5E2D9] px-1 pt-1 grid grid-flow-col auto-cols-fr shadow-[0_-2px_10px_rgba(0,0,0,0.04)]"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 safe-bottom-nav siraj-glass border-t border-[#EADFC4] px-2 pt-2 grid grid-flow-col auto-cols-fr gap-1.5 shadow-[0_-2px_12px_rgba(53,72,42,0.06)]"
       >
         <button
           type="button"
           onClick={() => navigateTo('home')}
           aria-current={effectiveView === 'home' ? 'page' : undefined}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
-            effectiveView === 'home' ? 'text-[#145B36]' : 'text-[#526058]'
-          }`}
+          className={mobileNavClass(effectiveView === 'home')}
         >
-          <Home className="w-5 h-5" />
+          <Home className="w-4 h-4" />
           <span>الرئيسية</span>
         </button>
 
@@ -1091,44 +1228,57 @@ function SirajPlatform() {
               type="button"
               onClick={() => handleOpenAdminTab('staff')}
               aria-current={effectiveView === 'admin' ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
-                effectiveView === 'admin' ? 'text-[#145B36]' : 'text-[#526058]'
-              }`}
+              className={mobileNavClass(effectiveView === 'admin')}
             >
-              <Shield className="w-5 h-5" />
+              <Shield className="w-4 h-4" />
               <span>الإدارة</span>
             </button>
             <button
               type="button"
               onClick={() => navigateTo('review')}
               aria-current={effectiveView === 'review' ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
-                effectiveView === 'review' ? 'text-[#145B36]' : 'text-[#526058]'
-              }`}
+              className={mobileNavClass(effectiveView === 'review')}
             >
-              <ClipboardCheck className="w-5 h-5" />
+              <ClipboardCheck className="w-4 h-4" />
               <span>التصحيح</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('lessons')}
-              aria-current={effectiveView === 'lessons' ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
-                effectiveView === 'lessons' ? 'text-[#145B36]' : 'text-[#526058]'
-              }`}
-            >
-              <BookOpen className="w-5 h-5" />
-              <span>الدروس</span>
             </button>
             <button
               type="button"
               onClick={() => navigateTo('profile')}
               aria-current={effectiveView === 'profile' ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
-                effectiveView === 'profile' ? 'text-[#145B36]' : 'text-[#526058]'
-              }`}
+              className={mobileNavClass(effectiveView === 'profile')}
             >
-              <UserCircle2 className="w-5 h-5" />
+              <UserCircle2 className="w-4 h-4" />
+              <span>حسابي</span>
+            </button>
+          </>
+        ) : profile && isTeacher ? (
+          <>
+            <button
+              type="button"
+              onClick={() => navigateTo('review')}
+              aria-current={effectiveView === 'review' ? 'page' : undefined}
+              className={mobileNavClass(effectiveView === 'review')}
+            >
+              <ClipboardCheck className="w-4 h-4" />
+              <span>التصحيح</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('curriculum')}
+              aria-current={effectiveView === 'curriculum' ? 'page' : undefined}
+              className={mobileNavClass(effectiveView === 'curriculum')}
+            >
+              <Layers className="w-4 h-4" />
+              <span>المنهج</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('profile')}
+              aria-current={effectiveView === 'profile' ? 'page' : undefined}
+              className={mobileNavClass(effectiveView === 'profile')}
+            >
+              <UserCircle2 className="w-4 h-4" />
               <span>حسابي</span>
             </button>
           </>
@@ -1138,50 +1288,27 @@ function SirajPlatform() {
               type="button"
               onClick={() => navigateTo('review')}
               aria-current={effectiveView === 'review' ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
-                effectiveView === 'review' ? 'text-[#145B36]' : 'text-[#526058]'
-              }`}
+              className={mobileNavClass(effectiveView === 'review')}
             >
-              <ClipboardCheck className="w-5 h-5" />
+              <ClipboardCheck className="w-4 h-4" />
               <span>التصحيح</span>
             </button>
             <button
               type="button"
               onClick={() => navigateTo('lessons')}
               aria-current={effectiveView === 'lessons' ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
-                effectiveView === 'lessons' ? 'text-[#145B36]' : 'text-[#526058]'
-              }`}
+              className={mobileNavClass(effectiveView === 'lessons')}
             >
-              <BookOpen className="w-5 h-5" />
+              <BookOpen className="w-4 h-4" />
               <span>الدروس</span>
             </button>
-            {isTeacher && (
-              <button
-                type="button"
-                onClick={() => navigateTo('curriculum')}
-                aria-current={
-                  effectiveView === 'curriculum' ? 'page' : undefined
-                }
-                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
-                  effectiveView === 'curriculum'
-                    ? 'text-[#145B36]'
-                    : 'text-[#526058]'
-                }`}
-              >
-                <Layers className="w-5 h-5" />
-                <span>المنهج</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={() => navigateTo('profile')}
               aria-current={effectiveView === 'profile' ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
-                effectiveView === 'profile' ? 'text-[#145B36]' : 'text-[#526058]'
-              }`}
+              className={mobileNavClass(effectiveView === 'profile')}
             >
-              <UserCircle2 className="w-5 h-5" />
+              <UserCircle2 className="w-4 h-4" />
               <span>حسابي</span>
             </button>
           </>
@@ -1191,57 +1318,40 @@ function SirajPlatform() {
               type="button"
               onClick={() => navigateTo('lessons')}
               aria-current={effectiveView === 'lessons' ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
-                effectiveView === 'lessons' ? 'text-[#145B36]' : 'text-[#526058]'
-              }`}
+              className={mobileNavClass(effectiveView === 'lessons')}
             >
-              <BookOpen className="w-5 h-5" />
+              <BookOpen className="w-4 h-4" />
               <span>الدروس</span>
             </button>
             <button
               type="button"
               onClick={() => navigateTo('assignments')}
               aria-current={
-                effectiveView === 'assignments' ? 'page' : undefined
+                effectiveView === 'assignments' ||
+                effectiveView === 'corrections'
+                  ? 'page'
+                  : undefined
               }
-              className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
-                effectiveView === 'assignments'
-                  ? 'text-[#145B36]'
-                  : 'text-[#526058]'
-              }`}
+              className={mobileNavClass(
+                effectiveView === 'assignments' ||
+                  effectiveView === 'corrections'
+              )}
             >
-              <Mic className="w-5 h-5" />
+              <Mic className="w-4 h-4" />
               <span>الواجبات</span>
               {requiredAssignmentsCount > 0 && (
-                <span className="absolute top-1 left-1/2 -translate-x-5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C62828] text-white text-[10px] font-extrabold flex items-center justify-center">
+                <span className="absolute top-1 left-2 min-w-[18px] h-[18px] px-1 rounded-full bg-[#F2BE82] text-[#35482A] text-[12px] font-bold flex items-center justify-center">
                   {requiredAssignmentsCount}
                 </span>
               )}
             </button>
             <button
               type="button"
-              onClick={() => navigateTo('corrections')}
-              aria-current={
-                effectiveView === 'corrections' ? 'page' : undefined
-              }
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
-                effectiveView === 'corrections'
-                  ? 'text-[#145B36]'
-                  : 'text-[#526058]'
-              }`}
-            >
-              <ClipboardCheck className="w-5 h-5" />
-              <span>تصحيحاتي</span>
-            </button>
-            <button
-              type="button"
               onClick={() => navigateTo('profile')}
               aria-current={effectiveView === 'profile' ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
-                effectiveView === 'profile' ? 'text-[#145B36]' : 'text-[#526058]'
-              }`}
+              className={mobileNavClass(effectiveView === 'profile')}
             >
-              <UserCircle2 className="w-5 h-5" />
+              <UserCircle2 className="w-4 h-4" />
               <span>حسابي</span>
             </button>
           </>
@@ -1251,39 +1361,23 @@ function SirajPlatform() {
               type="button"
               onClick={() => navigateTo('lessons')}
               aria-current={effectiveView === 'lessons' ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
-                effectiveView === 'lessons' ? 'text-[#145B36]' : 'text-[#526058]'
-              }`}
+              className={mobileNavClass(effectiveView === 'lessons')}
             >
-              <BookOpen className="w-5 h-5" />
+              <BookOpen className="w-4 h-4" />
               <span>الدروس</span>
             </button>
             <button
               type="button"
-              onClick={() => navigateTo('assignments')}
-              aria-current={
-                effectiveView === 'assignments' ? 'page' : undefined
-              }
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold ${
-                effectiveView === 'assignments'
-                  ? 'text-[#145B36]'
-                  : 'text-[#526058]'
-              }`}
-            >
-              <Mic className="w-5 h-5" />
-              <span>الواجبات</span>
-            </button>
-            <button
-              type="button"
               onClick={() => openAuth('login')}
-              className="flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[52px] rounded-xl text-[11px] font-bold text-[#145B36]"
+              className={mobileNavClass(false)}
             >
-              <LogIn className="w-5 h-5" />
+              <LogIn className="w-4 h-4" />
               <span>دخول</span>
             </button>
           </>
         )}
       </nav>
+      </div>
 
       {/* Unsaved Recording Navigation Guard */}
       <ConfirmDialog

@@ -23,22 +23,30 @@
       content="✨ الدال على الخير كفاعله ✨ شاركني الأجر وابدأ رحلتك في إتقان تلاوة القرآن الكريم وتعلّم أحكام التجويد بكل سهولة على منصة سراج."
     />
     <meta name="twitter:image" content="https://siraj-chi.vercel.app/siraj-logo.png" />
-    <meta name="theme-color" content="#0F5132" />
+    <meta name="theme-color" content="#35482A" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="سراج" />
     <link rel="icon" type="image/png" href="/siraj-logo.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 
-    <!-- Google Fonts: IBM Plex Sans Arabic & Cairo (UI) + Amiri Quran & Amiri (Quranic Script) -->
+    <!-- Google Fonts: El Messiri (Headings) + IBM Plex Sans Arabic (Body) + Amiri Quran & Amiri (Quranic Script) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Amiri:wght@400;700&family=Cairo:wght@400;500;600;700;800&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Amiri:wght@400;700&family=El+Messiri:wght@600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#FAF8F5] text-[#1E293B] antialiased selection:bg-[#0F5132]/15 selection:text-[#0F5132]">
+  <body class="bg-[#F6F1E3] text-[#35482A] antialiased selection:bg-[#35482A]/15 selection:text-[#35482A]">
+    <script>
+      window.__sirajDeferredInstallPrompt = null;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__sirajDeferredInstallPrompt = e;
+        window.dispatchEvent(new Event('siraj-install-ready'));
+      });
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -238,30 +238,30 @@ export function DualMediaPlayer({
     <div className="space-y-3">
       {/* Dual Mode Switcher (🎬 فيديو vs 🎧 صوت فقط - توفير الباقة) */}
       {hasVideo && hasAudio && (
-        <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-1.5 bg-[#FAF8F5] p-1.5 rounded-2xl border border-[#C59B27]/35">
+        <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-1.5 bg-[#F6F1E3] p-1.5 rounded-[22px] border border-[#EADFC4]">
           <button
             type="button"
             onClick={() => handleSwitchMode('video')}
-            className={`inline-flex items-center justify-center gap-2 py-2.5 px-3 min-h-[44px] rounded-xl text-xs sm:text-sm font-bold transition-all ${
+            className={`inline-flex items-center justify-center gap-2 py-2.5 px-3 min-h-[44px] rounded-[18px] text-[13px] sm:text-[14px] font-semibold transition-all cursor-pointer ${
               mode === 'video'
-                ? 'bg-[#0F5132] text-white shadow-xs'
-                : 'text-slate-700 hover:bg-white'
+                ? 'bg-[#35482A] text-[#F6F1E3]'
+                : 'text-[#35482A] hover:bg-[#EADFC4]/50'
             }`}
           >
-            <Film className="w-4 h-4 text-[#D4AF37]" />
+            <Film className="w-4 h-4 text-[#F2BE82]" />
             <span>🎬 فيديو</span>
           </button>
 
           <button
             type="button"
             onClick={() => handleSwitchMode('audio')}
-            className={`inline-flex items-center justify-center gap-2 py-2.5 px-3 min-h-[44px] rounded-xl text-xs sm:text-sm font-bold transition-all ${
+            className={`inline-flex items-center justify-center gap-2 py-2.5 px-3 min-h-[44px] rounded-[18px] text-[13px] sm:text-[14px] font-semibold transition-all cursor-pointer ${
               mode === 'audio'
-                ? 'bg-[#0F5132] text-white shadow-xs'
-                : 'text-slate-700 hover:bg-white'
+                ? 'bg-[#35482A] text-[#F6F1E3]'
+                : 'text-[#35482A] hover:bg-[#EADFC4]/50'
             }`}
           >
-            <Headphones className="w-4 h-4 text-[#D4AF37]" />
+            <Headphones className="w-4 h-4 text-[#F2BE82]" />
             <span>🎧 صوت فقط - توفير الباقة</span>
           </button>
         </div>
@@ -332,16 +332,16 @@ export function DualMediaPlayer({
         )
       ) : (
         hasAudio && (
-          <div className="rounded-2xl bg-gradient-to-l from-[#0F5132] to-[#145A32] p-5 sm:p-6 border border-[#D4AF37]/40 shadow-sm space-y-4 text-white">
+          <div className="rounded-[18px] bg-[#35482A] p-5 sm:p-6 border border-[#5E7040] space-y-4 text-[#F6F1E3]">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-white/15 border border-[#D4AF37]/40 flex items-center justify-center shrink-0">
-                <Headphones className="w-6 h-6 text-[#FDE68A]" />
+              <div className="w-12 h-12 rounded-2xl bg-white/10 border border-[#F2BE82]/35 flex items-center justify-center shrink-0">
+                <Headphones className="w-6 h-6 text-[#F2BE82]" />
               </div>
               <div>
-                <p className="font-bold text-sm sm:text-base">
+                <p className="font-bold text-[15px]">
                   وضع الاستماع الصوتي (توفير الباقة)
                 </p>
-                <p className="text-xs text-emerald-100/90 mt-0.5">
+                <p className="text-[13px] text-[#EADFC4] mt-0.5">
                   يمكنك التبديل للفيديو في أي وقت مع استكمال التشغيل من نفس الثانية
                 </p>
               </div>
@@ -392,29 +392,29 @@ export function DualMediaPlayer({
 
       {/* Progress Bar & 70% Completion Indicator */}
       {(hasVideo || hasAudio) && (
-        <div className="rounded-2xl bg-[#FAF8F5] border border-slate-200/80 px-4 py-3 space-y-2">
-          <div className="flex items-center justify-between flex-wrap gap-2 text-xs font-bold">
-            <span className="text-slate-700">
+        <div className="rounded-[16px] bg-[#F6F1E3] border border-[#EADFC4] px-4 py-3 space-y-2">
+          <div className="flex items-center justify-between flex-wrap gap-2 text-[13px] font-semibold">
+            <span className="text-[#35482A]">
               نسبة الاستماع/المشاهدة الفعلية: {progress}%
             </span>
             {completed ? (
-              <span className="inline-flex items-center gap-1 text-[#0F5132]">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              <span className="inline-flex items-center gap-1 text-[#35482A]">
+                <CheckCircle2 className="w-4 h-4 text-[#5E7040]" />
                 مكتمل ٧٠٪+ (تم فتح الدرس التالي)
               </span>
             ) : !isLoggedIn ? (
-              <span className="text-amber-800">
+              <span className="text-[#5A2A12]">
                 سجّل دخولك لحفظ نسبة الـ ٧٠٪ وفتح الدرس التالي
               </span>
             ) : (
-              <span className="text-slate-500">
+              <span className="text-[#5E7040]">
                 أكمل ٧٠٪ من المشاهدة أو الاستماع لفتح الدرس التالي تلقائياً
               </span>
             )}
           </div>
-          <div className="h-2 w-full rounded-full bg-slate-200 overflow-hidden">
+          <div className="h-2 w-full rounded-full bg-[#EADFC4] overflow-hidden">
             <div
-              className="h-full rounded-full bg-gradient-to-l from-[#0F5132] to-[#D4AF37] transition-all duration-300"
+              className="h-full rounded-full bg-[#5E7040] transition-all duration-300"
               style={{ width: `${progress}%` }}
             />
           </div>

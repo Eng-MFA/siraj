@@ -5,6 +5,7 @@ import type {
   Submission,
   SubmissionStatus,
   TajweedNoteCategory,
+  UserGender,
   UserRole,
 } from '../types/database'
 
@@ -42,6 +43,33 @@ export function isAssignmentItem(item: Lesson): boolean {
 
 export function isEducationalLesson(item: Lesson): boolean {
   return !isAssignmentItem(item)
+}
+
+export function getGenderedRoleLabel(
+  role: UserRole,
+  gender?: UserGender
+): string {
+  if (gender === 'female') {
+    if (role === 'teacher') return 'معلمة / محاضرة'
+    if (role === 'supervisor') return 'مشرفة حلقة'
+    if (role === 'student') return 'طالبة'
+    if (role === 'admin') return 'مديرة المنصة'
+  }
+  return ROLE_META[role].label
+}
+
+export const GENDER_META: Record<
+  UserGender,
+  { label: string; badgeClass: string }
+> = {
+  male: {
+    label: 'ذكر',
+    badgeClass: 'bg-[#F6F1E3] text-[#35482A] border-[#EADFC4]',
+  },
+  female: {
+    label: 'أنثى',
+    badgeClass: 'bg-[#F2BE82]/30 text-[#5A2A12] border-[#F2BE82]',
+  },
 }
 
 export function getRequiredLessonIds(item: Lesson): string[] {

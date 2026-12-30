@@ -27,6 +27,7 @@ interface CorrectionsViewProps {
   submissions: Submission[]
   grades: StudentGrade[]
   isLoading: boolean
+  embedded?: boolean
   onGoToAssignments: (lessonId?: string) => void
 }
 
@@ -37,6 +38,7 @@ export function CorrectionsView({
   submissions,
   grades,
   isLoading,
+  embedded = false,
   onGoToAssignments,
 }: CorrectionsViewProps) {
   const [filter, setFilter] = useState<CorrectionFilter>('all')
@@ -93,18 +95,20 @@ export function CorrectionsView({
   }
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="تصحيحاتي وسجل الدرجات"
-        subtitle="استمع إلى ردود الشيخ وملاحظاته الدقيقة بالتوقيت واطّلع على درجاتك المحفوظة دائماً"
-        icon={<ClipboardCheck className="w-6 h-6" />}
-        badge={
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 border border-[#C6A334]/60 text-[#8B6914] text-sm font-bold">
-            <Award className="w-4 h-4 text-[#C6A334]" />
-            {currentUser.points} نقطة
-          </span>
-        }
-      />
+    <div className="space-y-5">
+      {!embedded && (
+        <PageHeader
+          title="تصحيحاتي وسجل الدرجات"
+          subtitle="استمع إلى ردود الشيخ وملاحظاته الدقيقة بالتوقيت واطّلع على درجاتك المحفوظة دائماً"
+          icon={<ClipboardCheck className="w-6 h-6" />}
+          badge={
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F6F1E3] border border-[#EADFC4] text-[#5A2A12] text-[13px] font-bold">
+              <Award className="w-4 h-4 text-[#5A2A12]" />
+              {currentUser.points} نقطة
+            </span>
+          }
+        />
+      )}
 
       {/* Clickable Summary Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -143,15 +147,15 @@ export function CorrectionsView({
       </div>
 
       {/* Permanent Grades Record (Desktop table + Mobile cards) */}
-      <section className="bg-white rounded-3xl border border-[#C6A334]/45 shadow-2xs p-5 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between flex-wrap gap-2 border-b border-[#EFECE4] pb-3">
+      <section className="bg-[#FFFDF6] rounded-[18px] border border-[#EADFC4] p-5 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between flex-wrap gap-2 border-b border-[#EADFC4] pb-3">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-5 h-5 text-[#C6A334]" />
-            <h2 className="text-lg font-extrabold text-[#202B24]">
+            <Sparkles className="w-5 h-5 text-[#5A2A12]" />
+            <h2 className="font-display text-lg font-bold text-[#5A2A12]">
               سجل الدرجات الدائم ({grades.length})
             </h2>
           </div>
-          <span className="text-xs sm:text-sm text-[#526058]">
+          <span className="text-[13px] text-[#5E7040]">
             درجاتك محفوظة دائماً حتى بعد حذف التسجيلات الصوتية القديمة
           </span>
         </div>
@@ -358,7 +362,7 @@ export function CorrectionsView({
               return (
                 <article
                   key={sub.id}
-                  className="rounded-3xl border border-[#E5E2D9] bg-white p-5 sm:p-6 space-y-4 shadow-2xs"
+                  className="rounded-[18px] border border-[#EADFC4] bg-[#FFFDF6] p-5 sm:p-6 space-y-4"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="space-y-1">

@@ -111,30 +111,30 @@ export function SharePlatformModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#35482A]/45 backdrop-blur-xs flex items-center justify-center p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="share-siraj-title"
     >
       <div
-        className="bg-white rounded-3xl max-w-lg w-full max-h-[90dvh] flex flex-col shadow-2xl border-2 border-[#D4AF37]/50 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        className="bg-[#FFFDF6] rounded-[24px] max-w-lg w-full max-h-[90dvh] flex flex-col shadow-2xl border border-[#EADFC4] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Emerald & Gold Header */}
-        <div className="bg-gradient-to-l from-[#0F5132] to-[#145A32] text-white px-4 sm:px-5 py-4 flex items-center justify-between gap-3 shrink-0">
+        {/* Top Deep Olive & Peach Header */}
+        <div className="bg-[#35482A] text-[#F6F1E3] px-5 py-4 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-white/10 border border-[#D4AF37]/50 flex items-center justify-center shrink-0">
-              <Sparkles className="w-5 h-5 text-[#FDE68A]" />
+            <div className="w-10 h-10 rounded-2xl bg-white/10 border border-[#F2BE82]/40 flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5 text-[#F2BE82]" />
             </div>
             <div>
               <h2
                 id="share-siraj-title"
-                className="text-base sm:text-lg font-extrabold text-white"
+                className="font-display text-lg sm:text-xl font-bold text-[#F6F1E3]"
               >
                 مشاركة منصة سراج
               </h2>
-              <p className="text-[11px] sm:text-xs text-emerald-100/90">
+              <p className="text-[13px] text-[#EADFC4]">
                 انشر المنصة في أي تطبيق وشارك أجر تلاوة القرآن الكريم
               </p>
             </div>
@@ -143,7 +143,7 @@ export function SharePlatformModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors"
+            className="p-2 min-w-[40px] min-h-[40px] rounded-full bg-white/10 hover:bg-white/20 text-[#F6F1E3] transition-colors flex items-center justify-center cursor-pointer"
             aria-label="إغلاق نافذة المشاركة"
           >
             <X className="w-4 h-4" />
@@ -152,12 +152,12 @@ export function SharePlatformModal({
 
         <div className="p-4 sm:p-6 space-y-4 overflow-y-auto">
           {/* Exact Message Preview Box */}
-          <div className="rounded-2xl bg-[#FAF8F5] border border-[#D4AF37]/45 p-4 text-right space-y-1.5 shadow-2xs">
-            <div className="flex items-center justify-between text-[11px] font-bold text-[#8B6914] pb-1.5 border-b border-[#D4AF37]/25">
+          <div className="rounded-[18px] bg-[#F6F1E3] border border-[#EADFC4] p-4 text-right space-y-1.5">
+            <div className="flex items-center justify-between text-[13px] font-bold text-[#5A2A12] pb-2 border-b border-[#EADFC4]">
               <span>نص رسالة المشاركة الجاهزة</span>
-              <span className="text-[#0F5132]">منصة سراج</span>
+              <span className="text-[#5E7040]">منصة سراج</span>
             </div>
-            <p className="text-xs sm:text-sm leading-relaxed text-[#1E293B] whitespace-pre-line font-semibold select-all pt-1">
+            <p className="text-[14px] leading-relaxed text-[#35482A] whitespace-pre-line font-semibold select-all pt-1">
               {SIRAJ_SHARE_TEXT}
             </p>
           </div>
@@ -168,18 +168,18 @@ export function SharePlatformModal({
               href={whatsappUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-2 px-4 py-3 min-h-[48px] rounded-2xl bg-[#1FAF5B] hover:bg-[#19994E] text-white font-extrabold text-xs sm:text-sm shadow-xs transition-colors"
+              className="inline-flex items-center justify-center gap-2 px-4 py-3 min-h-[48px] rounded-[24px] bg-[#5E7040] hover:opacity-95 text-[#F6F1E3] font-semibold text-[14px] transition-opacity"
             >
-              <MessageCircle className="w-4 h-4 shrink-0" />
+              <MessageCircle className="w-4 h-4 text-[#F2BE82] shrink-0" />
               <span>مشاركة عبر واتساب</span>
             </a>
 
             <button
               type="button"
               onClick={() => void handleNativeShare()}
-              className="inline-flex items-center justify-center gap-2 px-4 py-3 min-h-[48px] rounded-2xl bg-[#0F5132] hover:bg-[#145A32] text-white font-extrabold text-xs sm:text-sm shadow-xs transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 px-4 py-3 min-h-[48px] rounded-[24px] bg-[#35482A] hover:opacity-95 text-[#F6F1E3] font-semibold text-[14px] transition-opacity cursor-pointer"
             >
-              <Share2 className="w-4 h-4 text-[#FDE68A] shrink-0" />
+              <Share2 className="w-4 h-4 text-[#F2BE82] shrink-0" />
               <span>
                 {canNativeShare
                   ? 'مشاركة في أي تطبيق آخر'
@@ -194,9 +194,9 @@ export function SharePlatformModal({
               href={telegramUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-xs transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[44px] rounded-[22px] bg-[#F6F1E3] hover:bg-[#EADFC4] text-[#35482A] border border-[#EADFC4] font-semibold text-[13px] transition-colors"
             >
-              <Send className="w-3.5 h-3.5 shrink-0" />
+              <Send className="w-3.5 h-3.5 text-[#5E7040] shrink-0" />
               <span>تيليجرام</span>
             </a>
 
@@ -211,9 +211,9 @@ export function SharePlatformModal({
                   'info'
                 )
               }}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-bold text-xs transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[44px] rounded-[22px] bg-[#F6F1E3] hover:bg-[#EADFC4] text-[#35482A] border border-[#EADFC4] font-semibold text-[13px] transition-colors"
             >
-              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              <ExternalLink className="w-3.5 h-3.5 text-[#5E7040] shrink-0" />
               <span>فيسبوك</span>
             </a>
 
@@ -221,9 +221,9 @@ export function SharePlatformModal({
               href={xTwitterUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-bold text-xs transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[44px] rounded-[22px] bg-[#F6F1E3] hover:bg-[#EADFC4] text-[#35482A] border border-[#EADFC4] font-semibold text-[13px] transition-colors"
             >
-              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              <ExternalLink className="w-3.5 h-3.5 text-[#5E7040] shrink-0" />
               <span>منصة X</span>
             </a>
           </div>
@@ -232,20 +232,20 @@ export function SharePlatformModal({
           <button
             type="button"
             onClick={() => void copyMessageToClipboard()}
-            className={`w-full inline-flex items-center justify-center gap-2 px-4 py-3 min-h-[46px] rounded-2xl border-2 font-extrabold text-xs sm:text-sm transition-colors cursor-pointer ${
+            className={`w-full inline-flex items-center justify-center gap-2 px-4 py-3 min-h-[46px] rounded-[23px] border font-semibold text-[14px] transition-colors cursor-pointer ${
               copied
-                ? 'bg-emerald-50 border-emerald-500 text-[#0F5132]'
-                : 'bg-amber-50/70 hover:bg-amber-100/80 border-[#D4AF37]/60 text-[#1E293B]'
+                ? 'bg-[#35482A] border-[#35482A] text-[#F6F1E3]'
+                : 'bg-[#EADFC4] hover:opacity-90 border-[#EADFC4] text-[#35482A]'
             }`}
           >
             {copied ? (
               <>
-                <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                <Check className="w-4 h-4 text-[#F2BE82] shrink-0" />
                 <span>تم نسخ الرسالة والرابط بنجاح!</span>
               </>
             ) : (
               <>
-                <Copy className="w-4 h-4 text-[#C59B27] shrink-0" />
+                <Copy className="w-4 h-4 text-[#5A2A12] shrink-0" />
                 <span>نسخ رسالة المشاركة كاملة مع الرابط</span>
               </>
             )}

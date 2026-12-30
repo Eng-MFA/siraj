@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ArrowRight,
   Award,
-  BookOpen,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -16,7 +15,6 @@ import {
   Palette,
   Paperclip,
   Search,
-  Send,
 } from 'lucide-react'
 import { supabase, uploadAudioBlob } from '../lib/supabase'
 import type {
@@ -40,9 +38,11 @@ import {
   STATUS_META,
 } from '../utils/formatters'
 import { renderTajweedQuranText } from '../utils/tajweedHighlighter'
+import { CorrectionsView } from './CorrectionsView'
 import { useToast } from './ToastProvider'
 import { ConfirmDialog } from './ui/ConfirmDialog'
-import { EmptyState, PageHeader, StatCard, StatusBadge } from './ui/Primitives'
+import { MushafFrame } from './ui/MushafFrame'
+import { EmptyState, StatusBadge } from './ui/Primitives'
 import { SearchFilterBar } from './ui/SearchFilterBar'
 import { VoiceRecorder } from './VoiceRecorder'
 import { WaveformPlayer } from './WaveformPlayer'
@@ -87,6 +87,7 @@ export function AssignmentsView({
 }: AssignmentsViewProps) {
   const { showToast } = useToast()
   const [selectedLessonId, setSelectedLessonId] = useState<string | null>(null)
+  const [mainTab, setMainTab] = useState<'required' | 'corrections'>('required')
   const [filter, setFilter] = useState<AssignmentFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [colorCodedTajweed, setColorCodedTajweed] = useState(true)
@@ -511,21 +512,21 @@ export function AssignmentsView({
           </ol>
         </section>
 
-        {/* Required Verses + Model Audio + Recording Workspace */}
-        <section className="bg-white rounded-3xl border-2 border-[#C6A334]/50 shadow-2xs p-5 sm:p-7 space-y-6">
-          {/* Model Recitation Audio Clip */}
+        {/* 1. Sheikh Model Audio → 2. Required Verses → 3. Student Recording Workspace */}
+        <section className="bg-[#FFFDF6] rounded-[18px] border border-[#EADFC4] p-5 sm:p-7 space-y-6">
+          {/* 1. Model Recitation Audio Clip (Sheikh Recording First) */}
           {activeLesson.audio_url && (
-            <div className="rounded-2xl bg-emerald-50/55 border border-[#145B36]/25 p-4 sm:p-5 space-y-3">
+            <div className="rounded-[18px] bg-[#F6F1E3] border border-[#EADFC4] p-4 sm:p-5 space-y-3">
               <div className="space-y-1">
-                <h2 className="text-base sm:text-lg font-extrabold text-[#145B36] flex items-center gap-2">
-                  <Headphones className="w-5 h-5 text-[#C6A334] shrink-0" />
-                  <span>استمع للتلاوة النموذجية أولاً ثم اقرأ وسجّل مثلها</span>
+                <h2 className="font-display text-lg sm:text-xl font-bold text-[#5A2A12] flex items-center gap-2">
+                  <Headphones className="w-5 h-5 text-[#5E7040] shrink-0" />
+                  <span>تسجيل الشيخ (التلاوة النموذجية)</span>
                 </h2>
                 {unlocked && (
-                  <p className="text-xs sm:text-sm text-[#526058]">
+                  <p className="text-[13px] text-[#5E7040]">
                     {isStaff
-                      ? 'يمكنك التحكم في سرعة التشغيل أو إعادة التشغيل أثناء متابعة الآيات بالأسفل.'
-                      : 'يمكنك الاستماع وإعادة التشغيل أثناء متابعة الآيات بالأسفل.'}
+                      ? 'استمع للتلاوة النموذجية مع إمكانية التحكم في سرعة التشغيل أو إعادة التشغيل.'
+                      : 'استمع لتلاوة الشيخ أولاً ثم اقرأ الآيات بالأسفل وسجّل تلاوتك مثلها.'}
                   </p>
                 )}
               </div>
@@ -538,61 +539,48 @@ export function AssignmentsView({
                   height={56}
                 />
               ) : (
-                <p className="text-xs sm:text-sm text-[#8B6914] font-semibold bg-amber-50 border border-[#C6A334]/50 rounded-xl px-3.5 py-2.5">
-                  يحتوي هذا الواجب على مقطع صوتي نموذجي للاستماع — سيظهر فور إتمام الدروس المطلوبة وفتح الواجب.
+                <p className="text-[13px] text-[#5A2A12] font-semibold bg-[#FFFDF6] border border-[#EADFC4] rounded-[14px] px-3.5 py-2.5">
+                  يحتوي هذا الواجب على تسجيل صوتي للشيخ — سيظهر فور إتمام الدروس المطلوبة وفتح الواجب.
                 </p>
               )}
             </div>
           )}
 
+          {/* 2. Required Verses / Text */}
           {activeLesson.quran_text && (
             <div className="space-y-4">
               <div className="flex items-center justify-between flex-wrap gap-3">
-                <h2 className="text-lg font-extrabold text-[#145B36]">
+                <h2 className="font-display text-xl font-bold text-[#5A2A12]">
                   الآيات المطلوبة للتلاوة
                 </h2>
                 <button
                   type="button"
                   onClick={() => setColorCodedTajweed((v) => !v)}
-                  className={`inline-flex items-center gap-2 px-4 py-2 min-h-[42px] rounded-xl text-sm font-bold border transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-2 px-4 py-2 min-h-[42px] rounded-[21px] text-[13px] font-semibold border transition-colors cursor-pointer ${
                     colorCodedTajweed
-                      ? 'bg-emerald-50 text-[#145B36] border-emerald-300'
-                      : 'bg-[#F8F7F3] text-[#526058] border-[#DFDBD0]'
+                      ? 'bg-[#35482A] text-[#F6F1E3] border-[#35482A]'
+                      : 'bg-[#EADFC4] text-[#35482A] border-[#EADFC4]'
                   }`}
                 >
-                  <Palette className="w-4 h-4 text-[#C6A334]" />
+                  <Palette className="w-4 h-4 text-[#F2BE82]" />
                   {colorCodedTajweed
                     ? 'إخفاء ألوان التجويد'
                     : 'إظهار ألوان التجويد'}
                 </button>
               </div>
 
-              {colorCodedTajweed && (
-                <div className="flex flex-wrap items-center gap-4 text-xs sm:text-sm bg-[#F8F7F3] px-4 py-2.5 rounded-xl border border-[#E5E2D9]">
-                  <span className="font-bold text-[#202B24]">دليل الألوان:</span>
-                  <span className="inline-flex items-center gap-1.5 text-emerald-800 font-semibold">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
-                    غنة مشددة (نّ / مّ)
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 text-amber-800 font-semibold">
-                    <span className="w-2.5 h-2.5 rounded-full bg-amber-600" />
-                    حروف المد
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 text-sky-800 font-semibold">
-                    <span className="w-2.5 h-2.5 rounded-full bg-sky-600" />
-                    قلقلة (قطب جد)
-                  </span>
-                </div>
-              )}
-
-              <div className="bg-[#F8F7F3] rounded-2xl border border-[#C6A334]/35 p-5 sm:p-8 font-quran text-2xl sm:text-3xl leading-[2.5] text-[#202B24] text-justify">
+              <MushafFrame
+                headerTitle={activeLesson.title}
+                showTajweedLegend={colorCodedTajweed}
+              >
                 {renderTajweedQuranText(activeLesson.quran_text, colorCodedTajweed)}
-              </div>
+              </MushafFrame>
             </div>
           )}
 
-          <div className="space-y-3 pt-2 border-t border-[#EFECE4]">
-            <h2 className="text-lg font-extrabold text-[#202B24]">
+          {/* 3. Student Recording & Submission Controls */}
+          <div className="space-y-3 pt-2 border-t border-[#EADFC4]">
+            <h2 className="font-display text-xl font-bold text-[#5A2A12]">
               تسجيل وتسليم الواجب الصوتي
             </h2>
 
@@ -640,12 +628,53 @@ export function AssignmentsView({
                   تسجيل الدخول
                 </button>
               </div>
+            ) : latestSub && latestSub.status === 'approved' ? (
+              <div className="rounded-[18px] bg-[#F6F1E3] border border-[#9AA77C] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <CheckCircle2 className="w-6 h-6 text-[#35482A] shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-bold text-[15px] text-[#35482A]">
+                      تم تسليم واعتماد هذا الواجب بنجاح
+                    </p>
+                    <p className="text-[13px] sm:text-[14px] text-[#5E7040] leading-relaxed">
+                      لقد تم تصحيح تلاوتك واعتمادها من قِبل الشيخ، ولا يمكن إعادة
+                      التسجيل مرة أخرى لنفس الواجب. يمكنك الاستماع للرد والملاحظات
+                      بالأسفل.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenCorrection(latestSub.id)}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[46px] rounded-[23px] bg-[#EADFC4] text-[#35482A] text-[14px] font-semibold hover:opacity-90 shrink-0 cursor-pointer"
+                >
+                  <ClipboardCheck className="w-4 h-4" />
+                  عرض تصحيحاتي
+                </button>
+              </div>
+            ) : latestSub &&
+              (latestSub.status === 'pending' ||
+                latestSub.status === 'supervisor_checked') ? (
+              <div className="rounded-[18px] bg-[#F6F1E3] border border-[#EADFC4] p-5 flex items-start gap-3">
+                <Clock className="w-5 h-5 text-[#5A2A12] shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-bold text-[15px] text-[#5A2A12]">
+                    تسجيلك قيد المراجعة والتصحيح الآن
+                  </p>
+                  <p className="text-[13px] sm:text-[14px] text-[#5E7040] leading-relaxed">
+                    تم إرسال واجبك للشيخ بنجاح. لا يمكن إرسال تسجيل جديد أثناء
+                    انتظار التصحيح؛ وسيصلك إشعار فور انتهاء الشيخ من المراجعة.
+                  </p>
+                </div>
+              </div>
             ) : (
               <VoiceRecorder
                 onSubmit={handleUploadRecitation}
                 onDirtyChange={handleDirtyChange}
                 submitLabel={
-                  latestSub ? 'إرسال تسجيل جديد للواجب' : 'تأكيد وإرسال الواجب'
+                  latestSub?.status === 'needs_revision'
+                    ? 'إرسال إعادة التلاوة للواجب'
+                    : 'تأكيد وإرسال الواجب'
                 }
               />
             )}
@@ -752,53 +781,92 @@ export function AssignmentsView({
     )
   }
 
-  // ASSIGNMENTS LIST & TRACKING VIEW
+  // ASSIGNMENTS LIST & MY CORRECTIONS TABS (Part 12)
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="الواجبات والتسميع"
-        subtitle="تابع واجباتك المطلوبة، وسجّل تلاوتك الصوتية، وتأكد من حالة التصحيح بسهولة"
-        icon={<Mic className="w-6 h-6" />}
-      />
-
-      {/* Accurate Assignment-Only Tracking Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <StatCard
-          label="إجمالي الواجبات"
-          value={stats.total}
-          tone="neutral"
-          active={filter === 'all'}
-          onClick={() => setFilter('all')}
-          icon={<Mic className="w-4 h-4" />}
-        />
-        <StatCard
-          label="واجبات مطلوبة"
-          value={stats.required}
-          helper="لم تُسلّم أو تحتاج إعادة"
-          tone="rose"
-          active={filter === 'required'}
-          onClick={() => setFilter('required')}
-          icon={<Clock className="w-4 h-4" />}
-        />
-        <StatCard
-          label="قيد التصحيح"
-          value={stats.pendingReview}
-          helper="بانتظار مراجعة الشيخ"
-          tone="gold"
-          active={filter === 'pending_review'}
-          onClick={() => setFilter('pending_review')}
-          icon={<Send className="w-4 h-4" />}
-        />
-        <StatCard
-          label="تم التصحيح"
-          value={stats.corrected}
-          helper="معتمدة ولها درجة"
-          tone="emerald"
-          active={filter === 'corrected'}
-          onClick={() => setFilter('corrected')}
-          icon={<CheckCircle2 className="w-4 h-4" />}
-        />
+    <div className="space-y-5 max-w-4xl mx-auto">
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div className="space-y-1">
+          <h1 className="font-display text-[26px] sm:text-[30px] font-bold text-[#5A2A12]">
+            الواجبات
+          </h1>
+          <p className="text-[14px] text-[#5E7040]">
+            سجّل تلاوتك وتابع تصحيحات الشيخ ودرجاتك في مكان واحد
+          </p>
+        </div>
       </div>
+
+      {/* Two Clean Tabs: المطلوب / تصحيحاتي */}
+      {currentUser && (
+        <div
+          role="tablist"
+          aria-label="أقسام الواجبات"
+          className="grid grid-cols-2 gap-2 bg-[#FFFDF6] p-1.5 rounded-[24px] border border-[#EADFC4] max-w-md"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mainTab === 'required'}
+            onClick={() => setMainTab('required')}
+            className={`py-2.5 px-4 min-h-[44px] rounded-[20px] text-[14px] font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+              mainTab === 'required'
+                ? 'bg-[#35482A] text-[#F6F1E3]'
+                : 'text-[#35482A] hover:bg-[#EADFC4]/50'
+            }`}
+          >
+            <span>المطلوب</span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[13px] font-bold ${
+                mainTab === 'required'
+                  ? 'bg-[#F2BE82] text-[#35482A]'
+                  : 'bg-[#EADFC4] text-[#5A2A12]'
+              }`}
+            >
+              {stats.required}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mainTab === 'corrections'}
+            onClick={() => setMainTab('corrections')}
+            className={`py-2.5 px-4 min-h-[44px] rounded-[20px] text-[14px] font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+              mainTab === 'corrections'
+                ? 'bg-[#35482A] text-[#F6F1E3]'
+                : 'text-[#35482A] hover:bg-[#EADFC4]/50'
+            }`}
+          >
+            <span>تصحيحاتي</span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[13px] font-bold ${
+                mainTab === 'corrections'
+                  ? 'bg-[#F2BE82] text-[#35482A]'
+                  : 'bg-[#EADFC4] text-[#5A2A12]'
+              }`}
+            >
+              {submissions.length}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {mainTab === 'corrections' && currentUser ? (
+        <CorrectionsView
+          currentUser={currentUser}
+          submissions={submissions}
+          grades={grades}
+          isLoading={false}
+          embedded
+          onGoToAssignments={(lessonId) => {
+            setMainTab('required')
+            if (lessonId) {
+              setJustSubmittedLessonId(null)
+              setSelectedLessonId(lessonId)
+            }
+          }}
+        />
+      ) : (
+        <>
 
       {/* Compact Search & Collapsible Filter Bar */}
       <SearchFilterBar
@@ -914,6 +982,33 @@ export function AssignmentsView({
               setSelectedLessonId(lesson.id)
             }
 
+            // Locked Assignment: Compact single-line row that opens the required lesson directly (Part 12)
+            if (!unlocked) {
+              const targetLesson = prereq.missingLessons[0]
+              return (
+                <button
+                  key={lesson.id}
+                  type="button"
+                  onClick={() => {
+                    if (targetLesson) {
+                      onOpenLesson(targetLesson.id)
+                    } else {
+                      openAssignment()
+                    }
+                  }}
+                  className="w-full text-right bg-[#FFFDF6] rounded-[18px] border border-[#EADFC4] hover:border-[#9AA77C] px-4 py-3.5 min-h-[54px] flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                >
+                  <span className="text-[15px] font-semibold text-[#35482A] truncate">
+                    {lesson.title}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-[13px] text-[#5E7040] shrink-0">
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>مغلق: استمع للدرس أولاً</span>
+                  </span>
+                </button>
+              )
+            }
+
             return (
               <article
                 key={lesson.id}
@@ -926,11 +1021,7 @@ export function AssignmentsView({
                     openAssignment()
                   }
                 }}
-                className={`group bg-white rounded-3xl border-[1.5px] shadow-xs p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#145B36] focus-visible:ring-offset-2 ${
-                  unlocked
-                    ? 'border-[#145B36]/20 hover:border-[#145B36]/60 hover:shadow-md'
-                    : 'border-[#C6A334]/35 bg-[#F8F7F3]/70 hover:border-[#C6A334]/75 hover:shadow-sm'
-                }`}
+                className="group bg-[#FFFDF6] rounded-[18px] border-[1.5px] border-[#35482A]/20 hover:border-[#35482A]/55 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#35482A] focus-visible:ring-offset-2"
               >
                 <div className="space-y-2.5 flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -1035,55 +1126,28 @@ export function AssignmentsView({
                 </div>
 
                 <div className="flex flex-col sm:flex-row lg:flex-col items-stretch gap-2 shrink-0 lg:min-w-[210px]">
-                  {unlocked ? (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        openAssignment()
-                      }}
-                      className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[46px] rounded-xl text-sm font-bold transition-colors cursor-pointer ${
-                        meta.key === 'new' || meta.key === 'needs_revision'
-                          ? 'bg-[#145B36] text-white hover:bg-[#1D7548] shadow-xs'
-                          : 'bg-[#F8F7F3] border border-[#145B36]/40 text-[#145B36] hover:bg-emerald-50'
-                      }`}
-                    >
-                      <Mic className="w-4 h-4" />
-                      <span>{meta.ctaLabel}</span>
-                    </button>
-                  ) : (
-                    <>
-                      {prereq.missingLessons[0] && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            onOpenLesson(prereq.missingLessons[0].id)
-                          }}
-                          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[46px] rounded-xl bg-[#145B36] text-white text-xs sm:text-sm font-bold hover:bg-[#1D7548] cursor-pointer"
-                        >
-                          <BookOpen className="w-4 h-4 text-[#FDE68A]" />
-                          <span>استمع للدرس المطلوب</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          openAssignment()
-                        }}
-                        className="inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100 cursor-pointer"
-                      >
-                        <Lock className="w-3.5 h-3.5" />
-                        <span>عرض متطلبات الواجب</span>
-                      </button>
-                    </>
-                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      openAssignment()
+                    }}
+                    className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[46px] rounded-[23px] text-[14px] font-semibold transition-opacity cursor-pointer ${
+                      meta.key === 'new' || meta.key === 'needs_revision'
+                        ? 'bg-[#35482A] text-[#F6F1E3] hover:opacity-95'
+                        : 'bg-[#EADFC4] text-[#35482A] hover:opacity-90'
+                    }`}
+                  >
+                    <Mic className="w-4 h-4" />
+                    <span>{meta.ctaLabel}</span>
+                  </button>
                 </div>
               </article>
             )
           })}
         </div>
+      )}
+        </>
       )}
     </div>
   )

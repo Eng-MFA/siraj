@@ -82,9 +82,9 @@ export function WaveformPlayer({
 
     const ws = WaveSurfer.create({
       container,
-      waveColor: '#C9C4B8',
-      progressColor: '#145B36',
-      cursorColor: '#C6A334',
+      waveColor: '#D6C9AC',
+      progressColor: '#5E7040',
+      cursorColor: '#5A2A12',
       cursorWidth: 2,
       barWidth: 2.5,
       barGap: 2,
@@ -242,7 +242,7 @@ export function WaveformPlayer({
   return (
     <div
       onKeyDown={handleContainerKeyDown}
-      className={`rounded-2xl border border-[#DFDBD0] bg-[#F8F7F3] ${
+      className={`rounded-[18px] border border-[#EADFC4] bg-[#F6F1E3]/80 ${
         compact ? 'p-3.5 space-y-2.5' : 'p-4 sm:p-5 space-y-3.5'
       }`}
     >
@@ -250,8 +250,8 @@ export function WaveformPlayer({
       {(label || allowSpeedControl) && (
         <div className="flex items-center justify-between gap-2.5 flex-wrap">
           {label && (
-            <div className="flex items-center gap-2 text-sm font-bold text-[#145B36]">
-              <Volume2 className="w-4 h-4 text-[#C6A334] shrink-0" />
+            <div className="flex items-center gap-2 text-[14px] font-bold text-[#35482A]">
+              <Volume2 className="w-4 h-4 text-[#5E7040] shrink-0" />
               <span>{label}</span>
             </div>
           )}
@@ -260,7 +260,7 @@ export function WaveformPlayer({
             <div
               role="group"
               aria-label="سرعة التشغيل"
-              className="flex items-center gap-1 bg-white border border-[#DFDBD0] rounded-xl p-1 overflow-x-auto max-w-full"
+              className="flex items-center gap-1 bg-[#FFFDF6] border border-[#EADFC4] rounded-[16px] p-1 overflow-x-auto max-w-full"
             >
               {SPEEDS.map((s) => (
                 <button
@@ -268,10 +268,10 @@ export function WaveformPlayer({
                   type="button"
                   aria-pressed={speed === s}
                   onClick={() => handleSpeedChange(s)}
-                  className={`px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-bold transition-colors cursor-pointer shrink-0 ${
+                  className={`px-2.5 py-1.5 min-h-[34px] rounded-[12px] text-[13px] font-semibold transition-colors cursor-pointer shrink-0 ${
                     speed === s
-                      ? 'bg-[#145B36] text-white'
-                      : 'text-[#526058] hover:bg-slate-100'
+                      ? 'bg-[#35482A] text-[#F6F1E3]'
+                      : 'text-[#5E7040] hover:bg-[#EADFC4]/60'
                   }`}
                 >
                   <span dir="ltr">{s}x</span>
@@ -288,7 +288,7 @@ export function WaveformPlayer({
           type="button"
           disabled={!isReady}
           onClick={() => wsRef.current?.playPause()}
-          className="order-1 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#145B36] text-white flex items-center justify-center shrink-0 hover:bg-[#1D7548] disabled:opacity-50 transition-colors shadow-xs cursor-pointer"
+          className="order-1 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#35482A] text-[#F6F1E3] flex items-center justify-center shrink-0 hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer"
           aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل التسجيل'}
         >
           {isLoading ? (

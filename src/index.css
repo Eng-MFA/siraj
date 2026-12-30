@@ -1,49 +1,50 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "IBM Plex Sans Arabic", "Cairo", system-ui, -apple-system, sans-serif;
+  --font-sans: "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+  --font-display: "El Messiri", "IBM Plex Sans Arabic", serif;
   --font-quran: "Amiri Quran", "Amiri", serif;
 
-  /* Siraj Brand & Educational Design Tokens */
-  --color-emerald-deep: #0F5132;
-  --color-emerald-primary: #145B36;
-  --color-emerald-mid: #145A32;
-  --color-emerald-secondary: #1D7548;
-  --color-gold-warm: #C59B27;
-  --color-gold-accent: #C6A334;
-  --color-gold-bright: #D4AF37;
-
-  /* Neutrals */
-  --color-ivory-bg: #F8F7F3;
-  --color-surface: #FFFFFF;
-  --color-slate-ink: #202B24;
-  --color-ink-primary: #202B24;
-  --color-ink-secondary: #526058;
+  /* Siraj Premium Olive & Cream Design Tokens */
+  --color-olive-deep: #35482A;
+  --color-olive-mid: #5E7040;
+  --color-sage: #9AA77C;
+  --color-cream: #F6F1E3;
+  --color-warm-white: #FFFDF6;
+  --color-sand-beige: #EADFC4;
+  --color-brown-deep: #5A2A12;
+  --color-peach: #F2BE82;
 
   /* Semantic Status Colors (WCAG AA contrast compliant) */
-  --color-status-error: #C62828;
-  --color-status-success: #16804A;
-  --color-status-warning: #B4690E;
+  --color-status-error: #A62B2B;
+  --color-status-success: #35482A;
+  --color-status-warning: #8B5712;
 }
 
 @layer base {
   html {
     direction: rtl;
-    font-family: "IBM Plex Sans Arabic", "Cairo", system-ui, -apple-system, sans-serif;
+    font-family: "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
     font-size: 16px;
     line-height: 1.65;
-    background-color: #F8F7F3;
-    color: #202B24;
+    background-color: #F6F1E3;
+    color: #35482A;
     scroll-behavior: smooth;
     -webkit-text-size-adjust: 100%;
   }
 
+  html,
+  body,
+  #root {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
   body {
     min-height: 100dvh;
-    background-color: #F8F7F3;
-    color: #202B24;
+    background-color: #F6F1E3;
+    color: #35482A;
     position: relative;
-    overflow-x: hidden;
   }
 
   button,
@@ -63,13 +64,14 @@
   }
 
   :focus-visible {
-    outline: 2.5px solid #0F5132;
+    outline: 2.5px solid #35482A;
     outline-offset: 2px;
   }
 }
 
 /* Prevent iOS Safari auto-zoom on input focus on mobile devices */
 @media (max-width: 640px) {
+
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
   select,
   textarea {
@@ -83,11 +85,11 @@
 }
 
 .safe-bottom-nav {
-  padding-bottom: calc(0.35rem + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(0.45rem + env(safe-area-inset-bottom, 0px));
 }
 
 .safe-app-pb {
-  padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
 }
 
 @media (min-width: 1024px) {
@@ -103,30 +105,45 @@
   right: 1rem;
   z-index: 100;
   padding: 0.75rem 1.25rem;
-  border-radius: 0.75rem;
-  background-color: #0F5132;
-  color: #FFFFFF;
+  border-radius: 9999px;
+  background-color: #35482A;
+  color: #F6F1E3;
   font-weight: 700;
   font-size: 0.9375rem;
-  box-shadow: 0 10px 25px rgba(15, 81, 50, 0.25);
+  box-shadow: 0 10px 25px rgba(53, 72, 42, 0.25);
   transition: top 0.15s ease;
 }
 
 .skip-link:focus {
   top: 0.75rem;
-  outline: 3px solid #D4AF37;
+  outline: 3px solid #F2BE82;
   outline-offset: 2px;
 }
 
-/* Subtle Islamic Geometric Arabesque SVG Watermark (ultra-light, non-distracting) */
-.islamic-watermark {
-  background-color: #F8F7F3;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%23145B36' stroke-opacity='0.032' stroke-width='1'%3E%3Cpath d='M60 10L72 36L100 32L88 58L110 74L84 84L88 110L60 98L32 110L36 84L10 74L32 58L20 32L48 36Z'/%3E%3Ccircle cx='60' cy='60' r='18' stroke='%23C6A334' stroke-opacity='0.04'/%3E%3Cpath d='M0 0L20 20M120 0L100 20M0 120L20 100M120 120L100 100'/%3E%3C/g%3E%3C/svg%3E");
-  background-repeat: repeat;
+/* Calm Cream Canvas (no busy repeating background) */
+.siraj-canvas {
+  background-color: #F6F1E3;
+}
+
+/* Subtle Glassmorphism for floating headers/nav/cards where appropriate */
+.siraj-glass {
+  background-color: rgba(255, 253, 246, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.font-display {
+  font-family: "El Messiri", "IBM Plex Sans Arabic", serif;
+  font-weight: 700;
 }
 
 .font-quran {
   font-family: "Amiri Quran", "Amiri", serif;
+}
+
+/* Islamic Arch Thumbnail Shape (from reference Chapters design) */
+.siraj-arch {
+  border-radius: 29px 29px 10px 10px;
 }
 
 @keyframes pulse-ring {
@@ -134,10 +151,12 @@
     transform: scale(0.95);
     opacity: 0.7;
   }
+
   70% {
     transform: scale(1.25);
     opacity: 0;
   }
+
   100% {
     transform: scale(1.25);
     opacity: 0;
@@ -146,6 +165,126 @@
 
 .animate-pulse-ring {
   animation: pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+/* Siraj Animated Paper-Cut Hero Keyframes */
+@keyframes siraj-hero-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes siraj-wave-drift {
+
+  0%,
+  100% {
+    transform: translateX(0px) translateY(0px);
+  }
+
+  50% {
+    transform: translateX(10px) translateY(-4px);
+  }
+}
+
+@keyframes siraj-wave-drift-reverse {
+
+  0%,
+  100% {
+    transform: translateX(0px) translateY(0px);
+  }
+
+  50% {
+    transform: translateX(-10px) translateY(4px);
+  }
+}
+
+@keyframes siraj-swirl-breathe {
+
+  0%,
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+
+  50% {
+    transform: rotate(2.4deg) scale(1.02);
+  }
+}
+
+@keyframes siraj-crescent-float {
+
+  0%,
+  100% {
+    transform: translateY(0px);
+    filter: drop-shadow(0 0 14px rgba(242, 190, 130, 0.55));
+  }
+
+  50% {
+    transform: translateY(-5px);
+    filter: drop-shadow(0 0 24px rgba(242, 190, 130, 0.85));
+  }
+}
+
+@keyframes siraj-star-twinkle {
+
+  0%,
+  100% {
+    opacity: 0.95;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
+@keyframes siraj-title-reveal {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.95);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.siraj-hero-enter {
+  animation: siraj-hero-enter 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.siraj-wave-slow {
+  animation: siraj-wave-drift 9s ease-in-out infinite;
+}
+
+.siraj-wave-reverse {
+  animation: siraj-wave-drift-reverse 11s ease-in-out infinite;
+}
+
+.siraj-swirl {
+  transform-origin: 480px 225px;
+  animation: siraj-swirl-breathe 12s ease-in-out infinite;
+}
+
+.siraj-crescent {
+  animation: siraj-crescent-float 5.5s ease-in-out infinite;
+}
+
+.siraj-star {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: siraj-star-twinkle 3.8s ease-in-out infinite;
+}
+
+.siraj-title-reveal {
+  animation: siraj-title-reveal 1.1s cubic-bezier(0.22, 1, 0.36, 1) 0.2s both;
 }
 
 /* Respect Reduced Motion Preferences */
@@ -163,21 +302,21 @@
   }
 }
 
-/* Custom sleek scrollbar */
+/* Calm Olive & Sand Scrollbar */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1ede6;
+  background: #F6F1E3;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #c0b5a2;
+  background: #C8BFA8;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #145B36;
+  background: #5E7040;
 }

@@ -57,6 +57,7 @@ export function VoiceRecorder({
   const [micError, setMicError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false)
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false)
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -230,6 +231,12 @@ export function VoiceRecorder({
 
   const handleSubmit = async () => {
     if (!recordedBlob || !onSubmit || isSubmitting) return
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setMicError('لا يوجد اتصال بالإنترنت حالياً. احتفظ بهذه الصفحة وحاول الإرسال عند عودة الاتصال.')
+      setConfirmSubmitOpen(false)
+      return
+    }
+    setConfirmSubmitOpen(false)
     setIsSubmitting(true)
     try {
       await onSubmit(recordedBlob, Math.max(1, seconds))
@@ -241,16 +248,16 @@ export function VoiceRecorder({
 
   return (
     <div
-      className={`rounded-2xl border border-[#145B36]/25 bg-white ${
-        compact ? 'p-4 space-y-3' : 'p-5 sm:p-6 space-y-4 shadow-2xs'
+      className={`rounded-[18px] border border-[#EADFC4] bg-[#FFFDF6] ${
+        compact ? 'p-4 space-y-3' : 'p-5 sm:p-6 space-y-4'
       }`}
     >
       {micError && (
         <div
           role="alert"
-          className="flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-[#8E1B1B] text-sm leading-relaxed"
+          className="flex items-start gap-2.5 p-3.5 rounded-[16px] bg-[#5A2A12]/10 border border-[#5A2A12]/30 text-[#5A2A12] text-[14px] leading-relaxed"
         >
-          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-[#C62828]" />
+          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-[#5A2A12]" />
           <span>{micError}</span>
         </div>
       )}
@@ -260,16 +267,16 @@ export function VoiceRecorder({
           <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
             <div className="relative flex items-center justify-center">
               {isRecording && !isPaused && (
-                <span className="absolute inset-0 rounded-full bg-[#C62828] animate-pulse-ring" />
+                <span className="absolute inset-0 rounded-full bg-[#5A2A12] animate-pulse-ring" />
               )}
               <button
                 type="button"
                 disabled={disabled}
                 onClick={isRecording ? stopRecording : () => void startRecording()}
-                className={`relative z-10 flex items-center justify-center gap-2 px-5 min-h-[48px] rounded-full font-bold text-sm sm:text-base transition-all shadow-xs disabled:opacity-50 cursor-pointer ${
+                className={`relative z-10 flex items-center justify-center gap-2 px-6 min-h-[50px] rounded-[25px] font-semibold text-[15px] transition-opacity disabled:opacity-50 cursor-pointer ${
                   isRecording
-                    ? 'bg-[#C62828] text-white hover:bg-[#a61f1f]'
-                    : 'bg-[#145B36] text-white hover:bg-[#1D7548]'
+                    ? 'bg-[#5A2A12] text-[#F6F1E3] hover:opacity-95'
+                    : 'bg-[#35482A] text-[#F6F1E3] hover:opacity-95'
                 }`}
               >
                 {isRecording ? (
@@ -279,8 +286,8 @@ export function VoiceRecorder({
                   </>
                 ) : (
                   <>
-                    <Mic className="w-5 h-5" />
-                    {compact ? 'تسجيل رد صوتي' : 'بدء تسجيل التلاوة'}
+                    <Mic className="w-5 h-5 text-[#F2BE82]" />
+                    {compact ? 'سجّل ملاحظة صوتية' : 'بدء تسجيل التلاوة'}
                   </>
                 )}
               </button>
@@ -290,7 +297,7 @@ export function VoiceRecorder({
               <button
                 type="button"
                 onClick={togglePauseRecording}
-                className="inline-flex items-center justify-center gap-2 px-4 min-h-[46px] rounded-full border border-amber-300 bg-amber-50 text-amber-950 font-bold text-sm hover:bg-amber-100 transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 px-4 min-h-[46px] rounded-[23px] bg-[#EADFC4] text-[#35482A] font-semibold text-[14px] hover:opacity-90 transition-opacity cursor-pointer"
               >
                 {isPaused ? (
                   <>
@@ -309,12 +316,8 @@ export function VoiceRecorder({
             <div className="flex flex-col">
               <span
                 role="status"
-                className={`text-xs sm:text-sm font-semibold ${
-                  isRecording
-                    ? isPaused
-                      ? 'text-[#B4690E]'
-                      : 'text-[#C62828]'
-                    : 'text-[#526058]'
+                className={`text-[13px] font-semibold ${
+                  isRecording ? 'text-[#5A2A12]' : 'text-[#5E7040]'
                 }`}
               >
                 {isRecording
@@ -325,7 +328,7 @@ export function VoiceRecorder({
               </span>
               <span
                 dir="ltr"
-                className="font-mono text-lg font-extrabold text-[#202B24] tabular-nums text-right"
+                className="font-mono text-lg font-bold text-[#35482A] tabular-nums text-right"
               >
                 {formatDuration(seconds)}
               </span>
@@ -333,7 +336,7 @@ export function VoiceRecorder({
           </div>
 
           {!compact && (
-            <span className="text-xs sm:text-sm text-[#526058] bg-[#F8F7F3] px-3.5 py-2 rounded-xl border border-[#DFDBD0]">
+            <span className="text-[13px] text-[#5E7040] bg-[#F6F1E3] px-3.5 py-2 rounded-[14px] border border-[#EADFC4]">
               تسجيل مضغوط تلقائياً لتوفير باقة الإنترنت
             </span>
           )}
@@ -341,10 +344,10 @@ export function VoiceRecorder({
       ) : (
         <div className="space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-2">
-            <span className="text-sm font-bold text-[#145B36]">
+            <span className="text-[14px] font-bold text-[#35482A]">
               تم تسجيل الصوت — استمع إليه للتأكد قبل الإرسال
             </span>
-            <span className="text-xs sm:text-sm font-mono font-bold text-[#526058]">
+            <span className="text-[13px] font-mono font-bold text-[#5E7040]">
               المدة: {formatDuration(seconds)}
             </span>
           </div>
@@ -361,22 +364,22 @@ export function VoiceRecorder({
               type="button"
               disabled={isSubmitting}
               onClick={() => setConfirmDiscardOpen(true)}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[46px] rounded-xl border border-slate-300 bg-white text-[#202B24] font-bold text-sm hover:bg-rose-50 hover:text-[#C62828] hover:border-rose-300 transition-colors disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[46px] rounded-[23px] bg-[#EADFC4] text-[#35482A] font-semibold text-[14px] hover:opacity-90 transition-opacity disabled:opacity-50 cursor-pointer"
             >
               {compact ? (
                 <RotateCcw className="w-4 h-4" />
               ) : (
                 <Trash2 className="w-4 h-4" />
               )}
-              حذف وإعادة التسجيل
+              إعادة التسجيل
             </button>
 
             {onSubmit && (
               <button
                 type="button"
                 disabled={isSubmitting || disabled}
-                onClick={() => void handleSubmit()}
-                className="inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[46px] rounded-xl bg-[#145B36] text-white font-bold text-sm sm:text-base hover:bg-[#1D7548] disabled:opacity-60 transition-colors shadow-xs cursor-pointer"
+                onClick={() => setConfirmSubmitOpen(true)}
+                className="inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[46px] rounded-[23px] bg-[#35482A] text-[#F6F1E3] font-semibold text-[15px] hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer"
               >
                 {isSubmitting ? (
                   <>
@@ -385,7 +388,7 @@ export function VoiceRecorder({
                   </>
                 ) : (
                   <>
-                    <Send className="w-4 h-4" />
+                    <Send className="w-4 h-4 text-[#F2BE82]" />
                     {submitLabel}
                   </>
                 )}
@@ -394,6 +397,18 @@ export function VoiceRecorder({
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={confirmSubmitOpen}
+        title="تأكيد إرسال الواجب للشيخ"
+        description={`هل استمعت لتسجيلك (${formatDuration(seconds)}) وتريد إرساله الآن للشيخ للمراجعة والتصحيح؟`}
+        confirmLabel="نعم، أرسل الواجب"
+        cancelLabel="مراجعة التسجيل أولاً"
+        variant="warning"
+        isLoading={isSubmitting}
+        onConfirm={() => void handleSubmit()}
+        onCancel={() => setConfirmSubmitOpen(false)}
+      />
 
       <ConfirmDialog
         isOpen={confirmDiscardOpen}

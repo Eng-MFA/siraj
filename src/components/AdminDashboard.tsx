@@ -36,11 +36,14 @@ import type {
   Lesson,
   Profile,
   Submission,
+  UserGender,
   UserRole,
 } from '../types/database'
 import {
   formatArabicDate,
   formatDuration,
+  GENDER_META,
+  getGenderedRoleLabel,
   isAssignmentItem,
   isEducationalLesson,
   ROLE_META,
@@ -109,6 +112,7 @@ export function AdminDashboard({
   const [staffName, setStaffName] = useState('')
   const [staffPhone, setStaffPhone] = useState('')
   const [staffPassword, setStaffPassword] = useState('')
+  const [staffGender, setStaffGender] = useState<UserGender>('male')
   const [staffRole, setStaffRole] = useState<'teacher' | 'supervisor'>('teacher')
   const [assignedTeacherId, setAssignedTeacherId] = useState('')
   const [isCreatingStaff, setIsCreatingStaff] = useState(false)
@@ -121,7 +125,14 @@ export function AdminDashboard({
   const [resetAlerts, setResetAlerts] = useState<AppNotification[]>([])
   const [isLoadingUsers, setIsLoadingUsers] = useState(true)
   const [userSearch, setUserSearch] = useState('')
-  const [userRoleTab, setUserRoleTab] = useState<UserRole>('student')
+  const [userRoleTab, setUserRoleTab] = useState<
+    | 'male_student'
+    | 'female_student'
+    | 'male_teacher'
+    | 'female_teacher'
+    | 'supervisor'
+    | 'admin'
+  >('male_student')
 
   // Password reset & user deletion modal state
   const [resetTargetUser, setResetTargetUser] = useState<Profile | null>(null)
@@ -225,8 +236,18 @@ export function AdminDashboard({
 
   const roleCounts = useMemo(
     () => ({
-      student: users.filter((u) => u.role === 'student').length,
-      teacher: users.filter((u) => u.role === 'teacher').length,
+      male_student: users.filter(
+        (u) => u.role === 'student' && (u.gender ?? 'male') === 'male'
+      ).length,
+      female_student: users.filter(
+        (u) => u.role === 'student' && u.gender === 'female'
+      ).length,
+      male_teacher: users.filter(
+        (u) => u.role === 'teacher' && (u.gender ?? 'male') === 'male'
+      ).length,
+      female_teacher: users.filter(
+        (u) => u.role === 'teacher' && u.gender === 'female'
+      ).length,
       supervisor: users.filter((u) => u.role === 'supervisor').length,
       admin: users.filter((u) => u.role === 'admin').length,
     }),
@@ -236,7 +257,21 @@ export function AdminDashboard({
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase()
     return users.filter((u) => {
-      if (u.role !== userRoleTab) return false
+      const g = u.gender ?? 'male'
+      if (userRoleTab === 'male_student' && !(u.role === 'student' && g === 'male')) {
+        return false
+      }
+      if (userRoleTab === 'female_student' && !(u.role === 'student' && g === 'female')) {
+        return false
+      }
+      if (userRoleTab === 'male_teacher' && !(u.role === 'teacher' && g === 'male')) {
+        return false
+      }
+      if (userRoleTab === 'female_teacher' && !(u.role === 'teacher' && g === 'female')) {
+        return false
+      }
+      if (userRoleTab === 'supervisor' && u.role !== 'supervisor') return false
+      if (userRoleTab === 'admin' && u.role !== 'admin') return false
       if (!q) return true
       return (
         u.full_name.toLowerCase().includes(q) ||
@@ -244,6 +279,18 @@ export function AdminDashboard({
       )
     })
   }, [users, userSearch, userRoleTab])
+
+  const isStudentTab =
+    userRoleTab === 'male_student' || userRoleTab === 'female_student'
+
+  const userRoleTabLabels: Record<typeof userRoleTab, string> = {
+    male_student: 'الطلاب',
+    female_student: 'الطالبات',
+    male_teacher: 'المشايخ',
+    female_teacher: 'المعلمات',
+    supervisor: 'المشرفون / المشرفات',
+    admin: 'مديرو المنصة',
+  }
 
   const handleCreateStaff = async (e: FormEvent) => {
     e.preventDefault()
@@ -274,6 +321,7 @@ export function AdminDashboard({
           data: {
             full_name: staffName.trim(),
             phone: phoneCheck.normalized,
+            gender: staffGender,
           },
         },
       })
@@ -288,6 +336,7 @@ export function AdminDashboard({
           .from('profiles')
           .update({
             role: staffRole,
+            gender: staffGender,
             full_name: staffName.trim(),
             assigned_teacher_id:
               staffRole === 'supervisor' && assignedTeacherId
@@ -305,7 +354,7 @@ export function AdminDashboard({
         fullName: staffName.trim(),
         phone: phoneCheck.normalized,
         password: staffPassword,
-        roleLabel: ROLE_META[staffRole].label,
+        roleLabel: `${getGenderedRoleLabel(staffRole, staffGender)} (${GENDER_META[staffGender].label})`,
       })
       setCopiedCreds(false)
       setStaffName('')
@@ -344,6 +393,24 @@ export function AdminDashboard({
       return
     }
     showToast('تم تحديث صلاحية العضو بنجاح', 'success')
+    await fetchUsersAndAlerts()
+  }
+
+  const handleGenderChange = async (userId: string, nextGender: UserGender) => {
+    if (!supabase) return
+    const { error } = await supabase
+      .from('profiles')
+      .update({ gender: nextGender })
+      .eq('id', userId)
+
+    if (error) {
+      showToast(`تعذر تحديث النوع: ${error.message}`, 'error')
+      return
+    }
+    showToast(
+      `تم تحديث نوع الحساب إلى (${GENDER_META[nextGender].label}) بنجاح`,
+      'success'
+    )
     await fetchUsersAndAlerts()
   }
 
@@ -616,15 +683,46 @@ export function AdminDashboard({
               </div>
               <div>
                 <h2 className="text-lg font-bold text-[#1E293B]">
-                  إنشاء حساب شيخ أو مشرف حلقة مباشرة
+                  إنشاء حساب شيخ أو معلمة أو مشرف/ة
                 </h2>
                 <p className="text-xs text-slate-500">
-                  يُنشأ الحساب فوراً دون تسجيل خروجك، مع إمكانية نسخ البيانات لواتساب
+                  اختر النوع (ذكر للمشايخ / أنثى للمعلمات) ويُنشأ الحساب فوراً مع إمكانية نسخ البيانات لواتساب
                 </p>
               </div>
             </div>
 
             <form onSubmit={(e) => void handleCreateStaff(e)} className="space-y-4">
+              {/* Gender Selector for Staff */}
+              <div className="space-y-1.5">
+                <span className="block text-xs font-bold text-slate-700">
+                  نوع الحساب *
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setStaffGender('male')}
+                    className={`py-2.5 px-3 min-h-[44px] rounded-xl border text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                      staffGender === 'male'
+                        ? 'bg-[#35482A] text-[#F6F1E3] border-[#35482A]'
+                        : 'bg-[#F6F1E3] text-[#35482A] border-[#EADFC4]'
+                    }`}
+                  >
+                    ذكر (شيخ / مشرف — لتصحيح الطلاب)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStaffGender('female')}
+                    className={`py-2.5 px-3 min-h-[44px] rounded-xl border text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                      staffGender === 'female'
+                        ? 'bg-[#35482A] text-[#F6F1E3] border-[#35482A]'
+                        : 'bg-[#F6F1E3] text-[#35482A] border-[#EADFC4]'
+                    }`}
+                  >
+                    أنثى (معلمة / مشرفة — لتصحيح الطالبات)
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label className="block text-xs font-bold text-slate-700">
@@ -635,7 +733,11 @@ export function AdminDashboard({
                     required
                     value={staffName}
                     onChange={(e) => setStaffName(e.target.value)}
-                    placeholder="مثال: الشيخ عبد الرحمن محمود"
+                    placeholder={
+                      staffGender === 'female'
+                        ? 'مثال: المعلمة أميرة حسن'
+                        : 'مثال: الشيخ عبد الرحمن محمود'
+                    }
                     className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 focus:border-[#0F5132] outline-none text-sm"
                   />
                 </div>
@@ -684,8 +786,14 @@ export function AdminDashboard({
                     }
                     className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 bg-white focus:border-[#0F5132] outline-none text-sm"
                   >
-                    <option value="teacher">شيخ / محاضر</option>
-                    <option value="supervisor">مشرف حلقة (مساعد شيخ)</option>
+                    <option value="teacher">
+                      {staffGender === 'female' ? 'معلمة / محاضرة' : 'شيخ / محاضر'}
+                    </option>
+                    <option value="supervisor">
+                      {staffGender === 'female'
+                        ? 'مشرفة حلقة (مساعدة معلمة)'
+                        : 'مشرف حلقة (مساعد شيخ)'}
+                    </option>
                   </select>
                 </div>
               </div>
@@ -874,14 +982,40 @@ export function AdminDashboard({
               </div>
             </div>
 
-            {/* Separate Role Tabs: Students / Sheikhs / Supervisors / Admins */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#FAF8F5] p-2 rounded-2xl border border-slate-200/80">
+            {/* Separate Role & Gender Tabs: Male Students / Female Students / Sheikhs / Female Teachers / Supervisors / Admins */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 bg-[#F6F1E3] p-2 rounded-[20px] border border-[#EADFC4]">
               {(
                 [
-                  { role: 'student' as const, label: 'الطلاب', count: roleCounts.student },
-                  { role: 'teacher' as const, label: 'المشايخ / المحاضرون', count: roleCounts.teacher },
-                  { role: 'supervisor' as const, label: 'المشرفون / المساعدون', count: roleCounts.supervisor },
-                  { role: 'admin' as const, label: 'مديرو المنصة', count: roleCounts.admin },
+                  {
+                    role: 'male_student' as const,
+                    label: 'الطلاب',
+                    count: roleCounts.male_student,
+                  },
+                  {
+                    role: 'female_student' as const,
+                    label: 'الطالبات',
+                    count: roleCounts.female_student,
+                  },
+                  {
+                    role: 'male_teacher' as const,
+                    label: 'المشايخ',
+                    count: roleCounts.male_teacher,
+                  },
+                  {
+                    role: 'female_teacher' as const,
+                    label: 'المعلمات',
+                    count: roleCounts.female_teacher,
+                  },
+                  {
+                    role: 'supervisor' as const,
+                    label: 'المشرفون',
+                    count: roleCounts.supervisor,
+                  },
+                  {
+                    role: 'admin' as const,
+                    label: 'مديرو المنصة',
+                    count: roleCounts.admin,
+                  },
                 ]
               ).map((item) => {
                 const active = userRoleTab === item.role
@@ -890,18 +1024,18 @@ export function AdminDashboard({
                     key={item.role}
                     type="button"
                     onClick={() => setUserRoleTab(item.role)}
-                    className={`flex items-center justify-between gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs sm:text-sm font-bold transition-all ${
+                    className={`flex items-center justify-between gap-1.5 px-3 py-2.5 min-h-[44px] rounded-[16px] text-xs sm:text-[13px] font-bold transition-all cursor-pointer ${
                       active
-                        ? 'bg-[#0F5132] text-white shadow-xs'
-                        : 'bg-white text-slate-700 border border-slate-200/80 hover:border-[#C59B27]'
+                        ? 'bg-[#35482A] text-[#F6F1E3] shadow-xs'
+                        : 'bg-[#FFFDF6] text-[#35482A] border border-[#EADFC4] hover:border-[#9AA77C]'
                     }`}
                   >
                     <span className="truncate">{item.label}</span>
                     <span
-                      className={`px-2 py-0.5 rounded-full text-xs font-extrabold font-mono ${
+                      className={`px-2 py-0.5 rounded-full text-xs font-extrabold font-mono shrink-0 ${
                         active
-                          ? 'bg-[#D4AF37] text-[#1E293B]'
-                          : 'bg-slate-100 text-slate-700'
+                          ? 'bg-[#F2BE82] text-[#35482A]'
+                          : 'bg-[#F6F1E3] text-[#5E7040]'
                       }`}
                     >
                       {item.count}
@@ -918,8 +1052,8 @@ export function AdminDashboard({
                 ))}
               </div>
             ) : filteredUsers.length === 0 ? (
-              <p className="text-center py-8 text-sm text-slate-500 bg-[#FAF8F5] rounded-2xl">
-                لا يوجد أعضاء في قسم «{ROLE_META[userRoleTab].label}» حالياً.
+              <p className="text-center py-8 text-sm text-[#5E7040] bg-[#F6F1E3] rounded-2xl">
+                لا يوجد أعضاء في قسم «{userRoleTabLabels[userRoleTab]}» حالياً.
               </p>
             ) : (
               <>
@@ -928,14 +1062,19 @@ export function AdminDashboard({
                     <thead>
                       <tr className="border-b border-slate-200 text-xs text-slate-500">
                         <th className="py-3 px-3 font-bold">الاسم</th>
+                        <th className="py-3 px-3 font-bold">النوع</th>
                         <th className="py-3 px-3 font-bold">رقم الموبايل</th>
-                        {userRoleTab === 'student' && (
+                        {isStudentTab && (
                           <th className="py-3 px-3 font-bold">النقاط</th>
                         )}
                         <th className="py-3 px-3 font-bold">الصلاحية</th>
-                        {(userRoleTab === 'student' ||
+                        {(isStudentTab ||
                           userRoleTab === 'supervisor') && (
-                          <th className="py-3 px-3 font-bold">الشيخ المرتبط</th>
+                          <th className="py-3 px-3 font-bold">
+                            {userRoleTab === 'female_student'
+                              ? 'المعلمة المرتبطة'
+                              : 'الشيخ المرتبط'}
+                          </th>
                         )}
                         <th className="py-3 px-3 font-bold">كلمة السر</th>
                         <th className="py-3 px-3 font-bold">الحالة</th>
@@ -948,11 +1087,29 @@ export function AdminDashboard({
                           <td className="py-3 px-3 font-bold text-[#1E293B]">
                             {u.full_name}
                           </td>
+                          <td className="py-3 px-3">
+                            <select
+                              value={u.gender ?? 'male'}
+                              aria-label={`نوع ${u.full_name}`}
+                              onChange={(e) =>
+                                void handleGenderChange(
+                                  u.id,
+                                  e.target.value as UserGender
+                                )
+                              }
+                              className={`px-2.5 py-1.5 min-h-[38px] rounded-xl border text-xs font-bold cursor-pointer ${
+                                GENDER_META[u.gender ?? 'male'].badgeClass
+                              }`}
+                            >
+                              <option value="male">ذكر</option>
+                              <option value="female">أنثى</option>
+                            </select>
+                          </td>
                           <td className="py-3 px-3 font-mono text-xs text-slate-600">
                             <span dir="ltr">{u.phone}</span>
                           </td>
-                          {userRoleTab === 'student' && (
-                            <td className="py-3 px-3 font-bold text-[#0F5132]">
+                          {isStudentTab && (
+                            <td className="py-3 px-3 font-bold text-[#35482A]">
                               {u.points}
                             </td>
                           )}
@@ -966,13 +1123,19 @@ export function AdminDashboard({
                               }
                               className="px-2.5 py-1.5 min-h-[40px] rounded-xl border border-slate-300 bg-white text-xs font-bold disabled:opacity-60"
                             >
-                              <option value="student">طالب</option>
-                              <option value="supervisor">مشرف حلقة</option>
-                              <option value="teacher">شيخ / محاضر</option>
+                              <option value="student">
+                                {u.gender === 'female' ? 'طالبة' : 'طالب'}
+                              </option>
+                              <option value="supervisor">
+                                {u.gender === 'female' ? 'مشرفة حلقة' : 'مشرف حلقة'}
+                              </option>
+                              <option value="teacher">
+                                {u.gender === 'female' ? 'معلمة / محاضرة' : 'شيخ / محاضر'}
+                              </option>
                               <option value="admin">مدير المنصة</option>
                             </select>
                           </td>
-                          {(userRoleTab === 'student' ||
+                          {(isStudentTab ||
                             userRoleTab === 'supervisor') && (
                             <td className="py-3 px-3">
                               <select
@@ -1053,30 +1216,55 @@ export function AdminDashboard({
                             {u.phone}
                           </p>
                         </div>
-                        {userRoleTab === 'student' && (
-                          <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[#145B36] text-xs font-bold">
+                        {isStudentTab && (
+                          <span className="px-2.5 py-1 rounded-full bg-[#F6F1E3] border border-[#EADFC4] text-[#35482A] text-xs font-bold">
                             {u.points} نقطة
                           </span>
                         )}
                       </div>
 
                       <div className="grid grid-cols-1 gap-2">
-                        <select
-                          value={u.role}
-                          disabled={u.id === currentUser.id}
-                          aria-label={`صلاحية ${u.full_name}`}
-                          onChange={(e) =>
-                            void handleRoleChange(u.id, e.target.value as UserRole)
-                          }
-                          className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 bg-white text-sm font-bold disabled:opacity-60"
-                        >
-                          <option value="student">طالب</option>
-                          <option value="supervisor">مشرف حلقة</option>
-                          <option value="teacher">شيخ / محاضر</option>
-                          <option value="admin">مدير المنصة</option>
-                        </select>
+                        <div className="grid grid-cols-2 gap-2">
+                          <select
+                            value={u.gender ?? 'male'}
+                            aria-label={`نوع ${u.full_name}`}
+                            onChange={(e) =>
+                              void handleGenderChange(
+                                u.id,
+                                e.target.value as UserGender
+                              )
+                            }
+                            className={`w-full px-3 py-2.5 min-h-[44px] rounded-xl border text-sm font-bold ${
+                              GENDER_META[u.gender ?? 'male'].badgeClass
+                            }`}
+                          >
+                            <option value="male">ذكر</option>
+                            <option value="female">أنثى</option>
+                          </select>
 
-                        {(userRoleTab === 'student' ||
+                          <select
+                            value={u.role}
+                            disabled={u.id === currentUser.id}
+                            aria-label={`صلاحية ${u.full_name}`}
+                            onChange={(e) =>
+                              void handleRoleChange(u.id, e.target.value as UserRole)
+                            }
+                            className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 bg-white text-sm font-bold disabled:opacity-60"
+                          >
+                            <option value="student">
+                              {u.gender === 'female' ? 'طالبة' : 'طالب'}
+                            </option>
+                            <option value="supervisor">
+                              {u.gender === 'female' ? 'مشرفة حلقة' : 'مشرف حلقة'}
+                            </option>
+                            <option value="teacher">
+                              {u.gender === 'female' ? 'معلمة / محاضرة' : 'شيخ / محاضر'}
+                            </option>
+                            <option value="admin">مدير المنصة</option>
+                          </select>
+                        </div>
+
+                        {(isStudentTab ||
                           userRoleTab === 'supervisor') && (
                           <select
                             value={u.assigned_teacher_id ?? ''}

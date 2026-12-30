@@ -177,15 +177,19 @@ export function NotificationsBell({
     }
   }
 
-  // Delete notification immediately when viewed/clicked
-  const handleOpenAndDelete = async (item: AppNotification) => {
-    setNotifications((prev) => prev.filter((n) => n.id !== item.id))
-    knownIdsRef.current.delete(item.id)
+  // Delete single notification or grouped notifications immediately when viewed/clicked
+  const handleOpenAndDeleteGroup = async (
+    representative: AppNotification,
+    idsToDelete: string[]
+  ) => {
+    const idSet = new Set(idsToDelete)
+    setNotifications((prev) => prev.filter((n) => !idSet.has(n.id)))
+    for (const id of idsToDelete) knownIdsRef.current.delete(id)
     setOpen(false)
-    onNavigateFromNotification?.(item)
+    onNavigateFromNotification?.(representative)
 
-    if (supabase) {
-      await supabase.from('notifications').delete().eq('id', item.id)
+    if (supabase && idsToDelete.length > 0) {
+      await supabase.from('notifications').delete().in('id', idsToDelete)
     }
   }
 
@@ -195,6 +199,63 @@ export function NotificationsBell({
     knownIdsRef.current.clear()
     await supabase.from('notifications').delete().eq('recipient_id', userId)
   }
+
+  // Group similar notifications by type (Part 17: e.g. "5 تلاوات جديدة تنتظر التصحيح")
+  const groupedItems = (() => {
+    const byType = new Map<NotificationType, AppNotification[]>()
+    for (const n of notifications) {
+      const arr = byType.get(n.type) ?? []
+      arr.push(n)
+      byType.set(n.type, arr)
+    }
+    const groups: Array<{
+      key: string
+      type: NotificationType
+      title: string
+      message: string
+      count: number
+      latest: AppNotification
+      ids: string[]
+    }> = []
+
+    for (const [type, list] of byType.entries()) {
+      const latest = list[0]
+      if (list.length === 1) {
+        groups.push({
+          key: latest.id,
+          type,
+          title: latest.title,
+          message: latest.message,
+          count: 1,
+          latest,
+          ids: [latest.id],
+        })
+      } else {
+        const groupedTitle =
+          type === 'new_submission'
+            ? `${list.length} تلاوات جديدة تنتظر التصحيح`
+            : type === 'new_lesson'
+              ? `${list.length} دروس أو واجبات جديدة`
+              : type === 'submission_reviewed'
+                ? `تم تصحيح ${list.length} من واجباتك`
+                : `${list.length} طلبات استعادة كلمة مرور`
+        groups.push({
+          key: `group-${type}`,
+          type,
+          title: groupedTitle,
+          message: `آخرها: ${latest.message}`,
+          count: list.length,
+          latest,
+          ids: list.map((x) => x.id),
+        })
+      }
+    }
+    return groups.sort(
+      (a, b) =>
+        new Date(b.latest.created_at).getTime() -
+        new Date(a.latest.created_at).getTime()
+    )
+  })()
 
   const count = notifications.length
 
@@ -206,28 +267,28 @@ export function NotificationsBell({
           setOpen((v) => !v)
           void fetchNotifications()
         }}
-        className="relative inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-xl border border-slate-200 bg-[#FAF8F5] text-slate-700 hover:border-[#C59B27] hover:text-[#0F5132] transition-colors"
+        className="relative inline-flex items-center justify-center w-11 h-11 min-w-[44px] min-h-[44px] rounded-[22px] border border-[#EADFC4] bg-[#FFFDF6] text-[#35482A] hover:border-[#9AA77C] transition-colors cursor-pointer"
         aria-label="الإشعارات"
       >
         <Bell className="w-5 h-5" />
         {count > 0 && (
-          <span className="absolute -top-1.5 -left-1.5 min-w-[20px] h-5 px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow-xs">
+          <span className="absolute -top-1 -left-1 min-w-[20px] h-5 px-1 rounded-full bg-[#5A2A12] text-[#F6F1E3] text-[12px] font-bold flex items-center justify-center">
             {count > 99 ? '99+' : count}
           </span>
         )}
       </button>
 
       {open && (
-        <div className="fixed sm:absolute left-4 right-4 sm:right-auto sm:left-0 top-18 sm:top-full sm:mt-2 sm:w-96 bg-white rounded-2xl border border-slate-200 shadow-2xl z-50 overflow-hidden">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-[#FAF8F5]">
-            <span className="font-bold text-sm text-[#1E293B]">
+        <div className="fixed sm:absolute left-4 right-4 sm:right-auto sm:left-0 top-18 sm:top-full sm:mt-2 sm:w-96 bg-[#FFFDF6] rounded-[20px] border border-[#EADFC4] shadow-xl z-50 overflow-hidden">
+          <div className="flex items-center justify-between px-4 py-3 border-b border-[#EADFC4] bg-[#F6F1E3]">
+            <span className="font-bold text-[14px] text-[#5A2A12]">
               الإشعارات ({count})
             </span>
             {count > 0 && (
               <button
                 type="button"
                 onClick={() => void handleDeleteAll()}
-                className="inline-flex items-center gap-1 text-xs font-bold text-rose-700 hover:underline"
+                className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#5A2A12] hover:underline cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 مسح الكل
@@ -236,49 +297,57 @@ export function NotificationsBell({
           </div>
 
           {permissionState === 'default' && (
-            <div className="px-4 py-2.5 bg-amber-50/90 border-b border-amber-200 flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold text-amber-950">
-                فعّل إشعارات الهاتف/الجهاز لتصلك التنبيهات فوراً
+            <div className="px-4 py-2.5 bg-[#F2BE82]/25 border-b border-[#EADFC4] flex items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold text-[#35482A]">
+                فعّل إشعارات الجهاز لتصلك التنبيهات فوراً
               </span>
               <button
                 type="button"
                 onClick={() => void requestDevicePermission()}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0F5132] text-white text-[11px] font-bold shrink-0"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[18px] bg-[#35482A] text-[#F6F1E3] text-[13px] font-semibold shrink-0 cursor-pointer"
               >
-                <BellRing className="w-3 h-3 text-[#FDE68A]" />
+                <BellRing className="w-3.5 h-3.5 text-[#F2BE82]" />
                 تفعيل
               </button>
             </div>
           )}
 
-          <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
-            {notifications.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500">
+          <div className="max-h-96 overflow-y-auto divide-y divide-[#EADFC4]/70">
+            {groupedItems.length === 0 ? (
+              <div className="p-8 text-center text-[14px] text-[#5E7040]">
                 لا توجد إشعارات جديدة حالياً.
               </div>
             ) : (
-              notifications.map((item) => (
+              groupedItems.map((group) => (
                 <button
-                  key={item.id}
+                  key={group.key}
                   type="button"
-                  onClick={() => void handleOpenAndDelete(item)}
-                  className="w-full text-right p-3.5 hover:bg-[#FAF8F5] transition-colors flex items-start gap-3 bg-emerald-50/30"
+                  onClick={() =>
+                    void handleOpenAndDeleteGroup(group.latest, group.ids)
+                  }
+                  className="w-full text-right p-3.5 hover:bg-[#F6F1E3] transition-colors flex items-start gap-3 cursor-pointer"
                 >
-                  <div className="w-8 h-8 rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0 mt-0.5">
-                    {getNotificationIcon(item.type)}
+                  <div className="w-9 h-9 rounded-xl bg-[#F6F1E3] border border-[#EADFC4] flex items-center justify-center shrink-0 mt-0.5">
+                    {getNotificationIcon(group.type)}
                   </div>
                   <div className="flex-1 min-w-0 space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-xs text-[#1E293B] truncate">
-                        {item.title}
+                      <span className="font-bold text-[14px] text-[#35482A] truncate">
+                        {group.title}
                       </span>
-                      <span className="w-2 h-2 rounded-full bg-[#0F5132] shrink-0" />
+                      {group.count > 1 ? (
+                        <span className="px-2 py-0.5 rounded-full bg-[#35482A] text-[#F6F1E3] text-[12px] font-bold shrink-0">
+                          {group.count}
+                        </span>
+                      ) : (
+                        <span className="w-2 h-2 rounded-full bg-[#5E7040] shrink-0" />
+                      )}
                     </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      {item.message}
+                    <p className="text-[13px] text-[#5E7040] leading-relaxed line-clamp-2">
+                      {group.message}
                     </p>
-                    <p className="text-[10px] text-slate-400">
-                      {formatArabicDate(item.created_at)} • اضغط للفتح والحذف
+                    <p className="text-[13px] text-[#5E7040]/80">
+                      {formatArabicDate(group.latest.created_at)}
                     </p>
                   </div>
                 </button>

@@ -1,5 +1,7 @@
 export type UserRole = 'student' | 'supervisor' | 'teacher' | 'admin'
 
+export type UserGender = 'male' | 'female'
+
 export type SubmissionStatus =
   | 'pending'
   | 'supervisor_checked'
@@ -20,6 +22,7 @@ export interface Profile {
   full_name: string
   phone: string
   role: UserRole
+  gender?: UserGender
   is_active: boolean
   assigned_teacher_id: string | null
   points: number
@@ -128,9 +131,9 @@ export interface Submission {
   locked_at: string | null
   reviewed_at: string | null
   created_at: string
-  student?: Pick<Profile, 'id' | 'full_name' | 'phone' | 'points'> | null
+  student?: Pick<Profile, 'id' | 'full_name' | 'phone' | 'points' | 'gender'> | null
   lesson?: Pick<Lesson, 'id' | 'title' | 'level_order' | 'chapter_id'> | null
-  reviewer?: Pick<Profile, 'id' | 'full_name' | 'role'> | null
+  reviewer?: Pick<Profile, 'id' | 'full_name' | 'role' | 'gender'> | null
 }
 
 export interface StudentGrade {
@@ -143,9 +146,9 @@ export interface StudentGrade {
   notes: string | null
   graded_by: string | null
   graded_at: string
-  student?: Pick<Profile, 'id' | 'full_name' | 'phone' | 'points'> | null
+  student?: Pick<Profile, 'id' | 'full_name' | 'phone' | 'points' | 'gender'> | null
   lesson?: Pick<Lesson, 'id' | 'title' | 'level_order' | 'chapter_id'> | null
-  grader?: Pick<Profile, 'id' | 'full_name' | 'role'> | null
+  grader?: Pick<Profile, 'id' | 'full_name' | 'role' | 'gender'> | null
 }
 
 export interface Announcement {
