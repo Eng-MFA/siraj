@@ -19,6 +19,7 @@ interface VoiceRecorderProps {
   onRecorded?: (blob: Blob | null, durationSeconds: number) => void
   onDirtyChange?: (isDirty: boolean) => void
   submitLabel?: string
+  recipientGender?: 'male' | 'female'
   compact?: boolean
   disabled?: boolean
 }
@@ -46,6 +47,7 @@ export function VoiceRecorder({
   onRecorded,
   onDirtyChange,
   submitLabel = 'إرسال الواجب',
+  recipientGender = 'male',
   compact = false,
   disabled = false,
 }: VoiceRecorderProps) {
@@ -400,9 +402,21 @@ export function VoiceRecorder({
 
       <ConfirmDialog
         isOpen={confirmSubmitOpen}
-        title="تأكيد إرسال الواجب للشيخ"
-        description={`هل استمعت لتسجيلك (${formatDuration(seconds)}) وتريد إرساله الآن للشيخ للمراجعة والتصحيح؟`}
-        confirmLabel="نعم، أرسل الواجب"
+        title={
+          recipientGender === 'female'
+            ? 'تأكيد إرسال الواجب للمعلمة'
+            : 'تأكيد إرسال الواجب للشيخ'
+        }
+        description={
+          recipientGender === 'female'
+            ? `هل استمعتِ لتسجيلك (${formatDuration(seconds)}) وتريدين إرساله الآن للمعلمة للمراجعة والتصحيح؟`
+            : `هل استمعت لتسجيلك (${formatDuration(seconds)}) وتريد إرساله الآن للشيخ للمراجعة والتصحيح؟`
+        }
+        confirmLabel={
+          recipientGender === 'female'
+            ? 'نعم، أرسل للمعلمة'
+            : 'نعم، أرسل للشيخ'
+        }
         cancelLabel="مراجعة التسجيل أولاً"
         variant="warning"
         isLoading={isSubmitting}

@@ -54,6 +54,16 @@ AS $$
   SELECT COALESCE((SELECT is_active FROM public.profiles WHERE id = auth.uid()), false);
 $$;
 
+CREATE OR REPLACE FUNCTION public.current_user_gender()
+RETURNS TEXT
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT COALESCE((SELECT gender FROM public.profiles WHERE id = auth.uid()), 'male');
+$$;
+
 CREATE OR REPLACE FUNCTION public.current_user_can_manage_curriculum()
 RETURNS BOOLEAN
 LANGUAGE sql
@@ -507,8 +517,13 @@ CREATE POLICY "submissions_select_student_or_staff"
   USING (
     student_id = auth.uid()
     OR (
-      public.current_user_role() IN ('supervisor', 'teacher', 'admin')
+      public.current_user_role() = 'admin'
       AND public.current_user_is_active()
+    )
+    OR (
+      public.current_user_role() IN ('supervisor', 'teacher')
+      AND public.current_user_is_active()
+      AND COALESCE((SELECT p.gender FROM public.profiles p WHERE p.id = student_id), 'male') = public.current_user_gender()
     )
   );
 
@@ -527,8 +542,14 @@ CREATE POLICY "submissions_update_teacher_admin"
   ON public.submissions FOR UPDATE
   TO authenticated
   USING (
-    public.current_user_role() IN ('teacher', 'admin')
-    AND public.current_user_is_active()
+    public.current_user_is_active()
+    AND (
+      public.current_user_role() = 'admin'
+      OR (
+        public.current_user_role() = 'teacher'
+        AND COALESCE((SELECT p.gender FROM public.profiles p WHERE p.id = student_id), 'male') = public.current_user_gender()
+      )
+    )
   )
   WITH CHECK (
     public.current_user_role() IN ('teacher', 'admin')
@@ -541,6 +562,7 @@ CREATE POLICY "submissions_update_supervisor"
   USING (
     public.current_user_role() = 'supervisor'
     AND public.current_user_is_active()
+    AND COALESCE((SELECT p.gender FROM public.profiles p WHERE p.id = student_id), 'male') = public.current_user_gender()
   )
   WITH CHECK (
     public.current_user_role() = 'supervisor'

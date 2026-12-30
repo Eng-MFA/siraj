@@ -293,6 +293,7 @@ export function AssignmentsView({
       return
     }
 
+    const isFemaleStudent = currentUser.gender === 'female'
     const existingSub = latestSubmissionByLesson.get(activeLesson.id)
     const existingGrade = gradeByLesson.get(activeLesson.id)
     if (
@@ -300,7 +301,9 @@ export function AssignmentsView({
       (!existingSub && existingGrade?.status === 'approved')
     ) {
       showToast(
-        'تم اعتماد هذا الواجب واجتيازه بالفعل، ولا يمكن إعادة التسجيل إلا إذا طلب الشيخ إعادة التصحيح.',
+        isFemaleStudent
+          ? 'تم اعتماد هذا الواجب واجتيازه بالفعل، ولا يمكن إعادة التسجيل إلا إذا طلبت المعلمة إعادة التصحيح.'
+          : 'تم اعتماد هذا الواجب واجتيازه بالفعل، ولا يمكن إعادة التسجيل إلا إذا طلب الشيخ إعادة التصحيح.',
         'warning'
       )
       return
@@ -310,7 +313,9 @@ export function AssignmentsView({
       existingSub?.status === 'supervisor_checked'
     ) {
       showToast(
-        'لديك تسجيل قيد المراجعة بالفعل لهذا الواجب، يرجى انتظار تصحيح الشيخ.',
+        isFemaleStudent
+          ? 'لديكِ تسجيل قيد المراجعة بالفعل لهذا الواجب، يرجى انتظار تصحيح المعلمة.'
+          : 'لديك تسجيل قيد المراجعة بالفعل لهذا الواجب، يرجى انتظار تصحيح الشيخ.',
         'warning'
       )
       return
@@ -334,7 +339,9 @@ export function AssignmentsView({
       handleDirtyChange(false)
       setJustSubmittedLessonId(activeLesson.id)
       showToast(
-        'تم تسليم الواجب بنجاح! وصل إشعار للشيخ للمراجعة والتصحيح.',
+        isFemaleStudent
+          ? 'تم تسليم الواجب بنجاح! وصل إشعار للمعلمة للمراجعة والتصحيح.'
+          : 'تم تسليم الواجب بنجاح! وصل إشعار للشيخ للمراجعة والتصحيح.',
         'success'
       )
       await onSubmissionCreated()
@@ -700,9 +707,9 @@ export function AssignmentsView({
                       {grade ? ` (الدرجة: ${grade.score}/100)` : ''}
                     </p>
                     <p className="text-[13px] sm:text-[14px] text-[#5E7040] leading-relaxed">
-                      لقد تم تصحيح تلاوتك واعتمادها من قِبل الشيخ، ولا يمكن إعادة
-                      التسجيل مرة أخرى لنفس الواجب إلا إذا اختار الشيخ طلب إعادة
-                      التصحيح. يمكنك مراجعة الدرجة والملاحظات في قسم تصحيحاتي.
+                      {currentUser.gender === 'female'
+                        ? 'لقد تم تصحيح تلاوتك واعتمادها من قِبل المعلمة، ولا يمكن إعادة التسجيل مرة أخرى لنفس الواجب إلا إذا اختارت المعلمة طلب إعادة التصحيح. يمكنك مراجعة الدرجة والملاحظات في قسم تصحيحاتي.'
+                        : 'لقد تم تصحيح تلاوتك واعتمادها من قِبل الشيخ، ولا يمكن إعادة التسجيل مرة أخرى لنفس الواجب إلا إذا اختار الشيخ طلب إعادة التصحيح. يمكنك مراجعة الدرجة والملاحظات في قسم تصحيحاتي.'}
                     </p>
                   </div>
                 </div>
@@ -725,8 +732,9 @@ export function AssignmentsView({
                     تسجيلك قيد المراجعة والتصحيح الآن
                   </p>
                   <p className="text-[13px] sm:text-[14px] text-[#5E7040] leading-relaxed">
-                    تم إرسال واجبك للشيخ بنجاح. لا يمكن إرسال تسجيل جديد أثناء
-                    انتظار التصحيح؛ وسيصلك إشعار فور انتهاء الشيخ من المراجعة.
+                    {currentUser.gender === 'female'
+                      ? 'تم إرسال واجبك للمعلمة بنجاح. لا يمكن إرسال تسجيل جديد أثناء انتظار التصحيح؛ وسيصلك إشعار فور انتهاء المعلمة من المراجعة.'
+                      : 'تم إرسال واجبك للشيخ بنجاح. لا يمكن إرسال تسجيل جديد أثناء انتظار التصحيح؛ وسيصلك إشعار فور انتهاء الشيخ من المراجعة.'}
                   </p>
                 </div>
               </div>
@@ -734,10 +742,13 @@ export function AssignmentsView({
               <VoiceRecorder
                 onSubmit={handleUploadRecitation}
                 onDirtyChange={handleDirtyChange}
+                recipientGender={currentUser.gender === 'female' ? 'female' : 'male'}
                 submitLabel={
                   latestSub?.status === 'needs_revision'
                     ? 'إرسال إعادة التلاوة للواجب'
-                    : 'تأكيد وإرسال الواجب'
+                    : currentUser.gender === 'female'
+                      ? 'تأكيد وإرسال الواجب للمعلمة'
+                      : 'تأكيد وإرسال الواجب للشيخ'
                 }
               />
             )}
