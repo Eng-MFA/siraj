@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import {
   CheckCircle2,
   Download,
+  Monitor,
   MoreVertical,
   PlusSquare,
   Share,
@@ -46,18 +47,24 @@ export function usePwaInstall() {
     return /iphone|ipad|ipod/.test(ua) && !standalone
   })
 
+  const [isDesktop] = useState(() => {
+    if (typeof window === 'undefined') return false
+    const ua = window.navigator.userAgent.toLowerCase()
+    return !/android|iphone|ipad|ipod|mobile/i.test(ua)
+  })
+
   useEffect(() => {
+    const syncExistingPrompt = () => {
+      if (window.__sirajDeferredInstallPrompt) {
+        setDeferredPrompt(window.__sirajDeferredInstallPrompt)
+      }
+    }
+
     const handleBeforeInstall = (e: Event) => {
       e.preventDefault()
       const promptEvent = e as BeforeInstallPromptEvent
       window.__sirajDeferredInstallPrompt = promptEvent
       setDeferredPrompt(promptEvent)
-    }
-
-    const handleEarlyReady = () => {
-      if (window.__sirajDeferredInstallPrompt) {
-        setDeferredPrompt(window.__sirajDeferredInstallPrompt)
-      }
     }
 
     const handleInstalled = () => {
@@ -67,41 +74,49 @@ export function usePwaInstall() {
     }
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstall)
-    window.addEventListener('siraj-install-ready', handleEarlyReady)
+    window.addEventListener('siraj-install-ready', syncExistingPrompt)
     window.addEventListener('appinstalled', handleInstalled)
 
     return () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstall)
-      window.removeEventListener('siraj-install-ready', handleEarlyReady)
+      window.removeEventListener('siraj-install-ready', syncExistingPrompt)
       window.removeEventListener('appinstalled', handleInstalled)
     }
   }, [])
 
-  const triggerInstall = async () => {
+  const triggerInstall = async (): Promise<'accepted' | 'dismissed' | 'unavailable'> => {
     const promptEvent = deferredPrompt ?? window.__sirajDeferredInstallPrompt
-    if (!promptEvent) return false
+    if (!promptEvent) return 'unavailable'
     try {
       await promptEvent.prompt()
       const choice = await promptEvent.userChoice
+      window.__sirajDeferredInstallPrompt = null
+      setDeferredPrompt(null)
       if (choice.outcome === 'accepted') {
-        window.__sirajDeferredInstallPrompt = null
-        setDeferredPrompt(null)
         setIsInstalled(true)
-        return true
+        return 'accepted'
       }
+      return 'dismissed'
     } catch {
-      // Prompt already used or blocked
+      window.__sirajDeferredInstallPrompt = null
+      setDeferredPrompt(null)
+      return 'unavailable'
     }
-    return false
   }
+
+  const hasNativePrompt = Boolean(
+    deferredPrompt ||
+      (typeof window !== 'undefined' && window.__sirajDeferredInstallPrompt)
+  )
 
   // Always show install button when not already running as an installed standalone app
   const canShowInstall = !isInstalled
 
   return {
     canShowInstall,
-    hasNativePrompt: Boolean(deferredPrompt),
+    hasNativePrompt,
     isIos,
+    isDesktop,
     isInstalled,
     triggerInstall,
   }
@@ -110,8 +125,9 @@ export function usePwaInstall() {
 interface PwaInstallBannerProps {
   hasNativePrompt: boolean
   isIos: boolean
+  isDesktop?: boolean
   isInstalled: boolean
-  onTriggerNative: () => Promise<boolean>
+  onTriggerNative: () => Promise<'accepted' | 'dismissed' | 'unavailable'>
   showIosModal: boolean
   onOpenIosModal: () => void
   onCloseIosModal: () => void
@@ -120,6 +136,7 @@ interface PwaInstallBannerProps {
 export function PwaInstallBanner({
   hasNativePrompt,
   isIos,
+  isDesktop = false,
   isInstalled,
   onTriggerNative,
   showIosModal,
@@ -130,7 +147,11 @@ export function PwaInstallBanner({
 
   if (isInstalled || dismissed || (!hasNativePrompt && !isIos)) {
     return showIosModal ? (
-      <InstallGuideModal isIos={isIos} onClose={onCloseIosModal} />
+      <InstallGuideModal
+        isIos={isIos}
+        isDesktop={isDesktop}
+        onClose={onCloseIosModal}
+      />
     ) : null
   }
 
@@ -139,16 +160,24 @@ export function PwaInstallBanner({
       <div className="bg-[#35482A] text-[#F6F1E3] rounded-[18px] p-4 border border-[#5E7040] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="w-11 h-11 rounded-2xl bg-white/10 flex items-center justify-center shrink-0">
-            <Smartphone className="w-6 h-6 text-[#F2BE82]" />
+            {isDesktop ? (
+              <Monitor className="w-6 h-6 text-[#F2BE82]" />
+            ) : (
+              <Smartphone className="w-6 h-6 text-[#F2BE82]" />
+            )}
           </div>
           <div>
             <p className="font-bold text-[15px]">
-              تثبيت تطبيق «سراج» على الشاشة الرئيسية
+              {isDesktop
+                ? 'تثبيت تطبيق «سراج» على جهاز الكمبيوتر'
+                : 'تثبيت تطبيق «سراج» على الشاشة الرئيسية'}
             </p>
             <p className="text-[13px] text-[#EADFC4] mt-0.5">
               {isIos
                 ? 'للوصول السريع لدروسك وتلاواتك من شاشة الآيفون مثل التطبيقات الأصلية'
-                : 'ثبّت المنصة على جهازك بضغطة واحدة لفتحها مباشرة من الشاشة الرئيسية'}
+                : isDesktop
+                  ? 'ثبّت منصة سراج كتطبيق مستقل على جهازك بضغطة واحدة للوصول السريع'
+                  : 'ثبّت المنصة على جهازك بضغطة واحدة لفتحها مباشرة من الشاشة الرئيسية'}
             </p>
           </div>
         </div>
@@ -156,10 +185,9 @@ export function PwaInstallBanner({
         <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
           <button
             type="button"
-            onClick={() => {
-              if (hasNativePrompt) {
-                void onTriggerNative()
-              } else {
+            onClick={async () => {
+              const result = await onTriggerNative()
+              if (result === 'unavailable') {
                 onOpenIosModal()
               }
             }}
@@ -180,7 +208,11 @@ export function PwaInstallBanner({
       </div>
 
       {showIosModal && (
-        <InstallGuideModal isIos={isIos} onClose={onCloseIosModal} />
+        <InstallGuideModal
+          isIos={isIos}
+          isDesktop={isDesktop}
+          onClose={onCloseIosModal}
+        />
       )}
     </>
   )
@@ -188,9 +220,11 @@ export function PwaInstallBanner({
 
 export function InstallGuideModal({
   isIos,
+  isDesktop = false,
   onClose,
 }: {
   isIos: boolean
+  isDesktop?: boolean
   onClose: () => void
 }) {
   return (
@@ -199,7 +233,7 @@ export function InstallGuideModal({
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="تثبيت تطبيق سراج على الشاشة الرئيسية"
+      aria-label="تثبيت تطبيق سراج"
     >
       <div
         className="bg-[#FFFDF6] rounded-[24px] max-w-md w-full p-5 sm:p-6 space-y-5 border border-[#EADFC4] shadow-2xl"
@@ -209,7 +243,9 @@ export function InstallGuideModal({
           <h3 className="font-display text-lg sm:text-xl font-bold text-[#5A2A12]">
             {isIos
               ? 'تثبيت «سراج» على آيفون وآيباد'
-              : 'تثبيت «سراج» على الشاشة الرئيسية'}
+              : isDesktop
+                ? 'تثبيت «سراج» على الكمبيوتر'
+                : 'تثبيت «سراج» على الشاشة الرئيسية'}
           </h3>
           <button
             type="button"
@@ -236,6 +272,31 @@ export function InstallGuideModal({
                 ٢. مرّر للأسفل واختر{' '}
                 <strong>إضافة إلى الصفحة الرئيسية (Add to Home Screen)</strong>{' '}
                 ثم اضغط <strong>إضافة (Add)</strong>.
+              </span>
+            </li>
+          </ol>
+        ) : isDesktop ? (
+          <ol className="space-y-3 text-[14px] text-[#35482A]">
+            <li className="flex items-start gap-3 p-3.5 rounded-[16px] bg-[#F6F1E3] border border-[#EADFC4]">
+              <Download className="w-5 h-5 text-[#5A2A12] shrink-0 mt-0.5" />
+              <span>
+                ١. اضغط على <strong>أيقونة التثبيت</strong> الموجودة في شريط عنوان
+                المتصفح بالأعلى (Chrome أو Edge) ثم اضغط <strong>تثبيت</strong>.
+              </span>
+            </li>
+            <li className="flex items-start gap-3 p-3.5 rounded-[16px] bg-[#F6F1E3] border border-[#EADFC4]">
+              <MoreVertical className="w-5 h-5 text-[#35482A] shrink-0 mt-0.5" />
+              <span>
+                ٢. أو افتح قائمة المتصفح (<strong>⋮</strong>) ←{' '}
+                <strong>حفظ ومشاركة / التطبيقات</strong> ←{' '}
+                <strong>تثبيت «سراج»</strong>.
+              </span>
+            </li>
+            <li className="flex items-start gap-3 p-3 rounded-[16px] bg-[#EADFC4]/45 border border-[#EADFC4] text-[13px] text-[#5E7040]">
+              <CheckCircle2 className="w-4 h-4 text-[#35482A] shrink-0 mt-0.5" />
+              <span>
+                إذا كان التطبيق مثبّتاً بالفعل على جهازك، يمكنك فتحه مباشرةً من
+                قائمة ابدأ أو سطح المكتب.
               </span>
             </li>
           </ol>

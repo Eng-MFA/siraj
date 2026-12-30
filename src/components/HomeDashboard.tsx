@@ -126,6 +126,8 @@ export function HomeDashboard({
     currentUser?.role === 'admin'
   const isTeacher = currentUser?.role === 'teacher'
   const isAdmin = currentUser?.role === 'admin'
+  const canManageCurriculum =
+    isAdmin || (isTeacher && Boolean(currentUser?.can_manage_curriculum))
 
   const [staffStats, setStaffStats] = useState<StaffOverviewStats | null>(null)
   const [loadingStaffStats, setLoadingStaffStats] = useState(false)
@@ -493,8 +495,12 @@ export function HomeDashboard({
                   onClick: () => onNavigate('review'),
                 },
                 {
-                  label: 'معاينة الأبواب كطالب',
+                  label: 'معاينة الأبواب والدروس',
                   onClick: () => onNavigate('lessons'),
+                },
+                {
+                  label: 'معاينة الواجبات',
+                  onClick: () => onNavigate('assignments'),
                 },
               ],
             },
@@ -628,21 +634,76 @@ export function HomeDashboard({
           />
         </div>
 
-        {/* Teacher Quick Shortcuts (Curriculum & Announcements) */}
-        {isTeacher && (
-          <div className="flex flex-wrap gap-2.5">
+        {/* Browse Added Chapters & Assignments (Always visible for Staff on Mobile & Desktop) */}
+        <section className="space-y-2.5">
+          <h2 className="text-[16px] font-bold text-[#5A2A12]">
+            الأبواب والواجبات المضافة
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button
               type="button"
-              onClick={() =>
-                onOpenCurriculumMode
-                  ? onOpenCurriculumMode('chapters')
-                  : onNavigate('curriculum')
-              }
-              className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[46px] rounded-[23px] bg-[#EADFC4] text-[#35482A] font-semibold text-[14px] hover:opacity-90 cursor-pointer"
+              onClick={() => onNavigate('lessons')}
+              className="text-right bg-[#FFFDF6] rounded-[18px] border border-[#EADFC4] hover:border-[#9AA77C] p-4 flex items-center justify-between gap-3 transition-colors cursor-pointer"
             >
-              <Layers className="w-4 h-4" />
-              إدارة المنهج والأبواب
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-[#F6F1E3] border border-[#EADFC4] flex items-center justify-center shrink-0">
+                  <BookOpen className="w-5 h-5 text-[#35482A]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[15px] font-bold text-[#35482A]">
+                    الأبواب والدروس
+                  </p>
+                  <p className="text-[13px] text-[#5E7040]">
+                    {chapters.length} {chapters.length === 1 ? 'باب' : 'أبواب'} •{' '}
+                    {educationalLessons.length}{' '}
+                    {educationalLessons.length === 1 ? 'درس' : 'دروس'}
+                  </p>
+                </div>
+              </div>
+              <ArrowLeft className="w-4 h-4 text-[#5E7040] shrink-0" />
             </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('assignments')}
+              className="text-right bg-[#FFFDF6] rounded-[18px] border border-[#EADFC4] hover:border-[#9AA77C] p-4 flex items-center justify-between gap-3 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-[#F6F1E3] border border-[#EADFC4] flex items-center justify-center shrink-0">
+                  <Mic className="w-5 h-5 text-[#5A2A12]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[15px] font-bold text-[#35482A]">
+                    الواجبات والتسميع
+                  </p>
+                  <p className="text-[13px] text-[#5E7040]">
+                    {assignmentLessons.length}{' '}
+                    {assignmentLessons.length === 1 ? 'واجب مضاف' : 'واجبات مضافة'}
+                  </p>
+                </div>
+              </div>
+              <ArrowLeft className="w-4 h-4 text-[#5E7040] shrink-0" />
+            </button>
+          </div>
+        </section>
+
+        {/* Teacher Quick Shortcuts (Curriculum only if permitted, plus Announcements) */}
+        {isTeacher && (
+          <div className="flex flex-wrap gap-2.5">
+            {canManageCurriculum && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenCurriculumMode
+                    ? onOpenCurriculumMode('chapters')
+                    : onNavigate('curriculum')
+                }
+                className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[46px] rounded-[23px] bg-[#EADFC4] text-[#35482A] font-semibold text-[14px] hover:opacity-90 cursor-pointer"
+              >
+                <Layers className="w-4 h-4" />
+                إدارة المنهج والأبواب
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onNavigate('announcements')}

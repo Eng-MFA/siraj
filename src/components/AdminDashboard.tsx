@@ -114,6 +114,7 @@ export function AdminDashboard({
   const [staffPassword, setStaffPassword] = useState('')
   const [staffGender, setStaffGender] = useState<UserGender>('male')
   const [staffRole, setStaffRole] = useState<'teacher' | 'supervisor'>('teacher')
+  const [staffCanManageCurriculum, setStaffCanManageCurriculum] = useState(false)
   const [assignedTeacherId, setAssignedTeacherId] = useState('')
   const [isCreatingStaff, setIsCreatingStaff] = useState(false)
   const [createdCreds, setCreatedCreds] =
@@ -282,6 +283,8 @@ export function AdminDashboard({
 
   const isStudentTab =
     userRoleTab === 'male_student' || userRoleTab === 'female_student'
+  const isTeacherTab =
+    userRoleTab === 'male_teacher' || userRoleTab === 'female_teacher'
 
   const userRoleTabLabels: Record<typeof userRoleTab, string> = {
     male_student: 'الطلاب',
@@ -337,6 +340,8 @@ export function AdminDashboard({
           .update({
             role: staffRole,
             gender: staffGender,
+            can_manage_curriculum:
+              staffRole === 'teacher' ? staffCanManageCurriculum : false,
             full_name: staffName.trim(),
             assigned_teacher_id:
               staffRole === 'supervisor' && assignedTeacherId
@@ -354,12 +359,19 @@ export function AdminDashboard({
         fullName: staffName.trim(),
         phone: phoneCheck.normalized,
         password: staffPassword,
-        roleLabel: `${getGenderedRoleLabel(staffRole, staffGender)} (${GENDER_META[staffGender].label})`,
+        roleLabel: `${getGenderedRoleLabel(staffRole, staffGender)} (${GENDER_META[staffGender].label})${
+          staffRole === 'teacher'
+            ? staffCanManageCurriculum
+              ? ' — تصحيح + إضافة المنهج'
+              : ' — تصحيح فقط'
+            : ''
+        }`,
       })
       setCopiedCreds(false)
       setStaffName('')
       setStaffPhone('')
       setStaffPassword('')
+      setStaffCanManageCurriculum(false)
       setAssignedTeacherId('')
       showToast('تم إنشاء الحساب بنجاح دون تسجيل خروجك', 'success')
       await fetchUsersAndAlerts()
@@ -409,6 +421,27 @@ export function AdminDashboard({
     }
     showToast(
       `تم تحديث نوع الحساب إلى (${GENDER_META[nextGender].label}) بنجاح`,
+      'success'
+    )
+    await fetchUsersAndAlerts()
+  }
+
+  const handleToggleCurriculumPermission = async (user: Profile) => {
+    if (!supabase) return
+    const nextAllowed = !Boolean(user.can_manage_curriculum)
+    const { error } = await supabase
+      .from('profiles')
+      .update({ can_manage_curriculum: nextAllowed })
+      .eq('id', user.id)
+
+    if (error) {
+      showToast(`تعذر تحديث صلاحية إضافة المنهج: ${error.message}`, 'error')
+      return
+    }
+    showToast(
+      nextAllowed
+        ? `تم تفعيل صلاحية إضافة المنهج لـ «${user.full_name}»`
+        : `تم اقتصار صلاحية «${user.full_name}» على التصحيح فقط (بدون إضافة منهج)`,
       'success'
     )
     await fetchUsersAndAlerts()
@@ -798,6 +831,25 @@ export function AdminDashboard({
                 </div>
               </div>
 
+              {staffRole === 'teacher' && (
+                <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-[#F6F1E3] border border-[#EADFC4] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={staffCanManageCurriculum}
+                    onChange={(e) => setStaffCanManageCurriculum(e.target.checked)}
+                    className="mt-1 w-5 h-5 accent-[#35482A] rounded cursor-pointer shrink-0"
+                  />
+                  <span className="space-y-0.5 text-right">
+                    <span className="block text-sm font-bold text-[#35482A]">
+                      السماح بإضافة وتعديل المنهج (الأبواب والدروس والواجبات)
+                    </span>
+                    <span className="block text-xs text-[#5E7040]">
+                      بشكل افتراضي يكون الحساب مخصصاً للتصحيح واستعراض الأبواب والواجبات فقط؛ فعّل هذا الخيار إذا أردت منحه صلاحية إضافة المنهج.
+                    </span>
+                  </span>
+                </label>
+              )}
+
               {staffRole === 'supervisor' && (
                 <div className="space-y-1.5">
                   <label className="block text-xs font-bold text-slate-700">
@@ -1068,6 +1120,9 @@ export function AdminDashboard({
                           <th className="py-3 px-3 font-bold">النقاط</th>
                         )}
                         <th className="py-3 px-3 font-bold">الصلاحية</th>
+                        {isTeacherTab && (
+                          <th className="py-3 px-3 font-bold">إضافة المنهج</th>
+                        )}
                         {(isStudentTab ||
                           userRoleTab === 'supervisor') && (
                           <th className="py-3 px-3 font-bold">
@@ -1135,6 +1190,23 @@ export function AdminDashboard({
                               <option value="admin">مدير المنصة</option>
                             </select>
                           </td>
+                          {isTeacherTab && (
+                            <td className="py-3 px-3">
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleCurriculumPermission(u)}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                                  u.can_manage_curriculum
+                                    ? 'bg-[#35482A] text-[#F6F1E3] border-[#35482A] hover:opacity-90'
+                                    : 'bg-[#F6F1E3] text-[#5E7040] border-[#EADFC4] hover:border-[#9AA77C]'
+                                }`}
+                                title="اضغط للتبديل بين السماح بإضافة المنهج أو الاقتصار على التصحيح"
+                              >
+                                <Layers className="w-3.5 h-3.5 shrink-0" />
+                                {u.can_manage_curriculum ? 'مسموح (إضافة + تصحيح)' : 'تصحيح فقط'}
+                              </button>
+                            </td>
+                          )}
                           {(isStudentTab ||
                             userRoleTab === 'supervisor') && (
                             <td className="py-3 px-3">
@@ -1263,6 +1335,32 @@ export function AdminDashboard({
                             <option value="admin">مدير المنصة</option>
                           </select>
                         </div>
+
+                        {isTeacherTab && (
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleCurriculumPermission(u)}
+                            className={`w-full inline-flex items-center justify-between gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                              u.can_manage_curriculum
+                                ? 'bg-[#35482A] text-[#F6F1E3] border-[#35482A]'
+                                : 'bg-[#F6F1E3] text-[#35482A] border-[#EADFC4]'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <Layers className="w-4 h-4 shrink-0" />
+                              صلاحية إضافة المنهج
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                                u.can_manage_curriculum
+                                  ? 'bg-[#F2BE82] text-[#35482A]'
+                                  : 'bg-[#EADFC4] text-[#5A2A12]'
+                              }`}
+                            >
+                              {u.can_manage_curriculum ? 'مسموح' : 'تصحيح فقط'}
+                            </span>
+                          </button>
+                        )}
 
                         {(isStudentTab ||
                           userRoleTab === 'supervisor') && (

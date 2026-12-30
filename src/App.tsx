@@ -123,6 +123,7 @@ function SirajPlatform() {
     canShowInstall,
     hasNativePrompt,
     isIos,
+    isDesktop,
     isInstalled,
     triggerInstall,
   } = usePwaInstall()
@@ -591,10 +592,9 @@ function SirajPlatform() {
     [runGuardedNav, syncHash]
   )
 
-  const handleInstallClick = () => {
-    if (hasNativePrompt) {
-      void triggerInstall()
-    } else {
+  const handleInstallClick = async () => {
+    const result = await triggerInstall()
+    if (result === 'unavailable') {
       setShowIosModal(true)
     }
   }
@@ -631,20 +631,31 @@ function SirajPlatform() {
     profile?.role === 'admin'
   const isTeacher = profile?.role === 'teacher'
   const isAdmin = profile?.role === 'admin'
+  const canManageCurriculum =
+    isAdmin || (isTeacher && Boolean(profile?.can_manage_curriculum))
 
   const effectiveView: ActiveView =
     activeView === 'admin' && !isAdmin
       ? 'home'
-      : (activeView === 'curriculum' || activeView === 'announcements') &&
-        !isTeacher &&
-        !isAdmin
+      : activeView === 'curriculum' && !canManageCurriculum
         ? 'home'
-        : activeView === 'review' && !canReview
+        : activeView === 'announcements' && !isTeacher && !isAdmin
           ? 'home'
-          : (activeView === 'corrections' || activeView === 'profile') &&
-            !profile
+          : activeView === 'review' && !canReview
             ? 'home'
-            : activeView
+            : (activeView === 'corrections' || activeView === 'profile') &&
+              !profile
+              ? 'home'
+              : activeView
+
+  const educationalLessonsCount = useMemo(
+    () => lessons.filter((l) => !isAssignmentItem(l)).length,
+    [lessons]
+  )
+  const assignmentsCount = useMemo(
+    () => lessons.filter(isAssignmentItem).length,
+    [lessons]
+  )
 
   const isGuestLanding = !profile && effectiveView === 'home'
 
@@ -748,6 +759,17 @@ function SirajPlatform() {
                       <span>الأبواب والدروس</span>
                     </span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('assignments')}
+                    aria-current={effectiveView === 'assignments' ? 'page' : undefined}
+                    className={sidebarNavClass(effectiveView === 'assignments')}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <Mic className="w-5 h-5 shrink-0" />
+                      <span>الواجبات</span>
+                    </span>
+                  </button>
                 </>
               ) : profile && isTeacher ? (
                 <>
@@ -762,28 +784,19 @@ function SirajPlatform() {
                       <span>التصحيح</span>
                     </span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => navigateTo('curriculum')}
-                    aria-current={effectiveView === 'curriculum' ? 'page' : undefined}
-                    className={sidebarNavClass(effectiveView === 'curriculum')}
-                  >
-                    <span className="inline-flex items-center gap-2.5">
-                      <Layers className="w-5 h-5 shrink-0" />
-                      <span>المنهج</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigateTo('announcements')}
-                    aria-current={effectiveView === 'announcements' ? 'page' : undefined}
-                    className={sidebarNavClass(effectiveView === 'announcements')}
-                  >
-                    <span className="inline-flex items-center gap-2.5">
-                      <Megaphone className="w-5 h-5 shrink-0" />
-                      <span>التنويهات</span>
-                    </span>
-                  </button>
+                  {canManageCurriculum && (
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('curriculum')}
+                      aria-current={effectiveView === 'curriculum' ? 'page' : undefined}
+                      className={sidebarNavClass(effectiveView === 'curriculum')}
+                    >
+                      <span className="inline-flex items-center gap-2.5">
+                        <Layers className="w-5 h-5 shrink-0" />
+                        <span>إضافة المنهج</span>
+                      </span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -798,7 +811,29 @@ function SirajPlatform() {
                   >
                     <span className="inline-flex items-center gap-2.5">
                       <BookOpen className="w-5 h-5 shrink-0" />
-                      <span>عرض الأبواب</span>
+                      <span>الأبواب والدروس</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('assignments')}
+                    aria-current={effectiveView === 'assignments' ? 'page' : undefined}
+                    className={sidebarNavClass(effectiveView === 'assignments')}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <Mic className="w-5 h-5 shrink-0" />
+                      <span>الواجبات</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('announcements')}
+                    aria-current={effectiveView === 'announcements' ? 'page' : undefined}
+                    className={sidebarNavClass(effectiveView === 'announcements')}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <Megaphone className="w-5 h-5 shrink-0" />
+                      <span>التنويهات</span>
                     </span>
                   </button>
                 </>
@@ -829,7 +864,18 @@ function SirajPlatform() {
                   >
                     <span className="inline-flex items-center gap-2.5">
                       <BookOpen className="w-5 h-5 shrink-0" />
-                      <span>الدروس</span>
+                      <span>الأبواب والدروس</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('assignments')}
+                    aria-current={effectiveView === 'assignments' ? 'page' : undefined}
+                    className={sidebarNavClass(effectiveView === 'assignments')}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <Mic className="w-5 h-5 shrink-0" />
+                      <span>الواجبات</span>
                     </span>
                   </button>
                 </>
@@ -1044,6 +1090,7 @@ function SirajPlatform() {
           <PwaInstallBanner
             hasNativePrompt={hasNativePrompt}
             isIos={isIos}
+            isDesktop={isDesktop}
             isInstalled={isInstalled}
             onTriggerNative={triggerInstall}
             showIosModal={showIosModal}
@@ -1095,6 +1142,55 @@ function SirajPlatform() {
                   onOpenAuth={openAuth}
                 />
               )}
+
+              {canReview &&
+                (effectiveView === 'lessons' ||
+                  effectiveView === 'assignments') && (
+                  <div
+                    role="tablist"
+                    aria-label="استعراض الأبواب والواجبات المضافة"
+                    className="grid grid-cols-2 gap-2 bg-[#FFFDF6] p-1.5 rounded-[20px] border border-[#EADFC4]"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={effectiveView === 'lessons'}
+                      onClick={() => {
+                        runGuardedNav(() => {
+                          setLessonsResetKey((k) => k + 1)
+                          setActiveView('lessons')
+                          syncHash('lessons')
+                        })
+                      }}
+                      className={`inline-flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] rounded-[16px] text-[13px] sm:text-[14px] font-bold transition-colors cursor-pointer ${
+                        effectiveView === 'lessons'
+                          ? 'bg-[#35482A] text-[#F6F1E3]'
+                          : 'text-[#35482A] hover:bg-[#F6F1E3]'
+                      }`}
+                    >
+                      <BookOpen className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
+                        الأبواب والدروس ({chapters.length} / {educationalLessonsCount})
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={effectiveView === 'assignments'}
+                      onClick={() => navigateTo('assignments')}
+                      className={`inline-flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] rounded-[16px] text-[13px] sm:text-[14px] font-bold transition-colors cursor-pointer ${
+                        effectiveView === 'assignments'
+                          ? 'bg-[#35482A] text-[#F6F1E3]'
+                          : 'text-[#35482A] hover:bg-[#F6F1E3]'
+                      }`}
+                    >
+                      <Mic className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
+                        الواجبات ({assignmentsCount})
+                      </span>
+                    </button>
+                  </div>
+                )}
 
               {effectiveView === 'lessons' && (
                 <LessonView
@@ -1163,7 +1259,7 @@ function SirajPlatform() {
 
               {effectiveView === 'curriculum' &&
                 profile &&
-                (isTeacher || isAdmin) && (
+                canManageCurriculum && (
                   <CurriculumManager
                     key={curriculumInitialMode}
                     chapters={chapters}
@@ -1255,7 +1351,7 @@ function SirajPlatform() {
                 <span>حسابي</span>
               </button>
             </>
-          ) : profile && isTeacher ? (
+          ) : profile && isTeacher && canManageCurriculum ? (
             <>
               <button
                 type="button"
@@ -1298,12 +1394,26 @@ function SirajPlatform() {
               </button>
               <button
                 type="button"
-                onClick={() => navigateTo('lessons')}
-                aria-current={effectiveView === 'lessons' ? 'page' : undefined}
-                className={mobileNavClass(effectiveView === 'lessons')}
+                onClick={() => {
+                  runGuardedNav(() => {
+                    setLessonsResetKey((k) => k + 1)
+                    setActiveView('lessons')
+                    syncHash('lessons')
+                  })
+                }}
+                aria-current={
+                  effectiveView === 'lessons' ||
+                  effectiveView === 'assignments'
+                    ? 'page'
+                    : undefined
+                }
+                className={mobileNavClass(
+                  effectiveView === 'lessons' ||
+                  effectiveView === 'assignments'
+                )}
               >
                 <BookOpen className="w-4 h-4" />
-                <span>الدروس</span>
+                <span>الأبواب</span>
               </button>
               <button
                 type="button"

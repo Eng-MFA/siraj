@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   role TEXT NOT NULL DEFAULT 'student'
     CHECK (role IN ('student', 'supervisor', 'teacher', 'admin')),
   is_active BOOLEAN NOT NULL DEFAULT true,
+  can_manage_curriculum BOOLEAN NOT NULL DEFAULT false,
   assigned_teacher_id UUID NULL REFERENCES public.profiles(id) ON DELETE SET NULL,
   points INTEGER NOT NULL DEFAULT 0,
   current_streak INTEGER NOT NULL DEFAULT 0,
@@ -22,6 +23,8 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS can_manage_curriculum BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS current_streak INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE public.profiles
@@ -49,6 +52,23 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
   SELECT COALESCE((SELECT is_active FROM public.profiles WHERE id = auth.uid()), false);
+$$;
+
+CREATE OR REPLACE FUNCTION public.current_user_can_manage_curriculum()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT COALESCE(
+    (
+      SELECT (role = 'admin') OR (role = 'teacher' AND can_manage_curriculum = true)
+      FROM public.profiles
+      WHERE id = auth.uid() AND is_active = true
+    ),
+    false
+  );
 $$;
 
 CREATE OR REPLACE FUNCTION public.handle_new_user()
@@ -120,10 +140,11 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  -- Non-admins can NEVER modify role, gender, active status, phone, teacher assignment, or streak columns directly
+  -- Non-admins can NEVER modify role, gender, active status, curriculum permission, phone, teacher assignment, or streak columns directly
   NEW.role := OLD.role;
   NEW.gender := OLD.gender;
   NEW.is_active := OLD.is_active;
+  NEW.can_manage_curriculum := OLD.can_manage_curriculum;
   NEW.phone := OLD.phone;
   NEW.assigned_teacher_id := OLD.assigned_teacher_id;
   NEW.current_streak := OLD.current_streak;
@@ -222,20 +243,20 @@ DROP POLICY IF EXISTS "chapters_admin_insert" ON public.chapters;
 CREATE POLICY "chapters_admin_insert"
   ON public.chapters FOR INSERT
   TO authenticated
-  WITH CHECK (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active());
+  WITH CHECK (public.current_user_can_manage_curriculum());
 
 DROP POLICY IF EXISTS "chapters_admin_update" ON public.chapters;
 CREATE POLICY "chapters_admin_update"
   ON public.chapters FOR UPDATE
   TO authenticated
-  USING (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active())
-  WITH CHECK (public.current_user_role() IN ('teacher', 'admin'));
+  USING (public.current_user_can_manage_curriculum())
+  WITH CHECK (public.current_user_can_manage_curriculum());
 
 DROP POLICY IF EXISTS "chapters_admin_delete" ON public.chapters;
 CREATE POLICY "chapters_admin_delete"
   ON public.chapters FOR DELETE
   TO authenticated
-  USING (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active());
+  USING (public.current_user_can_manage_curriculum());
 
 -- ============================================================================
 -- 2B. COURSES TABLE (الدورات)
@@ -261,20 +282,20 @@ DROP POLICY IF EXISTS "courses_staff_insert" ON public.courses;
 CREATE POLICY "courses_staff_insert"
   ON public.courses FOR INSERT
   TO authenticated
-  WITH CHECK (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active());
+  WITH CHECK (public.current_user_can_manage_curriculum());
 
 DROP POLICY IF EXISTS "courses_staff_update" ON public.courses;
 CREATE POLICY "courses_staff_update"
   ON public.courses FOR UPDATE
   TO authenticated
-  USING (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active())
-  WITH CHECK (public.current_user_role() IN ('teacher', 'admin'));
+  USING (public.current_user_can_manage_curriculum())
+  WITH CHECK (public.current_user_can_manage_curriculum());
 
 DROP POLICY IF EXISTS "courses_staff_delete" ON public.courses;
 CREATE POLICY "courses_staff_delete"
   ON public.courses FOR DELETE
   TO authenticated
-  USING (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active());
+  USING (public.current_user_can_manage_curriculum());
 
 -- ============================================================================
 -- 3. LESSONS TABLE (Linked to Chapters & Courses + R2 Video/Audio + Attachments)
@@ -387,20 +408,20 @@ DROP POLICY IF EXISTS "lessons_admin_insert" ON public.lessons;
 CREATE POLICY "lessons_admin_insert"
   ON public.lessons FOR INSERT
   TO authenticated
-  WITH CHECK (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active());
+  WITH CHECK (public.current_user_can_manage_curriculum());
 
 DROP POLICY IF EXISTS "lessons_admin_update" ON public.lessons;
 CREATE POLICY "lessons_admin_update"
   ON public.lessons FOR UPDATE
   TO authenticated
-  USING (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active())
-  WITH CHECK (public.current_user_role() IN ('teacher', 'admin'));
+  USING (public.current_user_can_manage_curriculum())
+  WITH CHECK (public.current_user_can_manage_curriculum());
 
 DROP POLICY IF EXISTS "lessons_admin_delete" ON public.lessons;
 CREATE POLICY "lessons_admin_delete"
   ON public.lessons FOR DELETE
   TO authenticated
-  USING (public.current_user_role() IN ('teacher', 'admin') AND public.current_user_is_active());
+  USING (public.current_user_can_manage_curriculum());
 
 -- ============================================================================
 -- 4. CHAPTER SUBSCRIPTIONS TABLE (اشتراك الطالب في الأبواب)

@@ -24,6 +24,7 @@ export interface Profile {
   role: UserRole
   gender?: UserGender
   is_active: boolean
+  can_manage_curriculum?: boolean
   assigned_teacher_id: string | null
   points: number
   current_streak: number
