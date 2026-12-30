@@ -1539,12 +1539,15 @@ function SirajPlatform() {
         onClose={() => setShareModalOpen(false)}
       />
 
-      <AuthModal
-        isOpen={authModalOpen}
-        initialTab={authModalTab}
-        onClose={() => setAuthModalOpen(false)}
-        onSuccess={() => void loadUserSession()}
-      />
+      {authModalOpen && (
+        <AuthModal
+          key={authModalTab}
+          isOpen={authModalOpen}
+          initialTab={authModalTab}
+          onClose={() => setAuthModalOpen(false)}
+          onSuccess={() => void loadUserSession()}
+        />
+      )}
     </div>
   )
 }
