@@ -1,21 +1,78 @@
-import { useEffect, useState } from 'react'
-import { RotateCcw, WifiOff } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Loader2, RotateCcw, WifiOff } from 'lucide-react'
+
+async function checkRealConnectivity(timeoutMs = 5000): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+    return true
+  }
+
+  const controller = new AbortController()
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs)
+
+  try {
+    await fetch(`/manifest.webmanifest?t=${Date.now()}`, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+    return true
+  } catch {
+    return false
+  } finally {
+    window.clearTimeout(timeoutId)
+  }
+}
 
 export function OfflineBanner() {
-  const [isOffline, setIsOffline] = useState(() =>
-    typeof navigator !== 'undefined' ? !navigator.onLine : false
-  )
+  // Never trust navigator.onLine alone — start optimistic and verify with a real request
+  const [isOffline, setIsOffline] = useState(false)
+  const [isChecking, setIsChecking] = useState(false)
+  const mountedRef = useRef(true)
+
+  const verifyConnection = useCallback(async () => {
+    setIsChecking(true)
+    try {
+      const online = await checkRealConnectivity(5000)
+      if (mountedRef.current) {
+        setIsOffline(!online)
+      }
+    } catch {
+      if (mountedRef.current) {
+        setIsOffline(true)
+      }
+    } finally {
+      if (mountedRef.current) {
+        setIsChecking(false)
+      }
+    }
+  }, [])
 
   useEffect(() => {
-    const handleOnline = () => setIsOffline(false)
-    const handleOffline = () => setIsOffline(true)
+    mountedRef.current = true
+
+    const handleOnline = () => {
+      if (mountedRef.current) {
+        setIsOffline(false)
+      }
+    }
+
+    const handleOffline = () => {
+      void verifyConnection()
+    }
+
+    // If the browser initially reports offline, verify with a real lightweight fetch first
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      void verifyConnection()
+    }
+
     window.addEventListener('online', handleOnline)
     window.addEventListener('offline', handleOffline)
     return () => {
+      mountedRef.current = false
       window.removeEventListener('online', handleOnline)
       window.removeEventListener('offline', handleOffline)
     }
-  }, [])
+  }, [verifyConnection])
 
   if (!isOffline) return null
 
@@ -33,11 +90,16 @@ export function OfflineBanner() {
       </div>
       <button
         type="button"
-        onClick={() => window.location.reload()}
-        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[44px] rounded-[23px] bg-[#F2BE82] text-[#35482A] text-sm font-bold hover:opacity-95 shrink-0 cursor-pointer"
+        disabled={isChecking}
+        onClick={() => void verifyConnection()}
+        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[44px] rounded-[23px] bg-[#F2BE82] text-[#35482A] text-sm font-bold hover:opacity-95 disabled:opacity-70 shrink-0 cursor-pointer"
       >
-        <RotateCcw className="w-4 h-4" />
-        إعادة المحاولة
+        {isChecking ? (
+          <Loader2 className="w-4 h-4 animate-spin" />
+        ) : (
+          <RotateCcw className="w-4 h-4" />
+        )}
+        {isChecking ? 'جاري الفحص...' : 'إعادة المحاولة'}
       </button>
     </div>
   )

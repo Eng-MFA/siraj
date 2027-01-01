@@ -71,6 +71,14 @@ export function VoiceRecorder({
 
   useEffect(() => {
     onDirtyChange?.(isDirty)
+    if (typeof document !== 'undefined') {
+      document.body.dataset.sirajRecording = isDirty ? 'true' : 'false'
+    }
+    return () => {
+      if (typeof document !== 'undefined') {
+        document.body.dataset.sirajRecording = 'false'
+      }
+    }
   }, [isDirty, onDirtyChange])
 
   // Prevent accidental tab close while recording or holding an unsaved audio clip
@@ -233,11 +241,28 @@ export function VoiceRecorder({
 
   const handleSubmit = async () => {
     if (!recordedBlob || !onSubmit || isSubmitting) return
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setMicError('لا يوجد اتصال بالإنترنت حالياً. احتفظ بهذه الصفحة وحاول الإرسال عند عودة الاتصال.')
-      setConfirmSubmitOpen(false)
-      return
+
+    // Only verify connectivity with a real lightweight request if navigator.onLine reports false
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const controller = new AbortController()
+      const timeoutId = window.setTimeout(() => controller.abort(), 5000)
+      try {
+        await fetch(`/manifest.webmanifest?t=${Date.now()}`, {
+          method: 'GET',
+          cache: 'no-store',
+          signal: controller.signal,
+        })
+      } catch {
+        setMicError(
+          'لا يوجد اتصال بالإنترنت حالياً. احتفظ بهذه الصفحة وحاول الإرسال عند عودة الاتصال.'
+        )
+        setConfirmSubmitOpen(false)
+        return
+      } finally {
+        window.clearTimeout(timeoutId)
+      }
     }
+
     setConfirmSubmitOpen(false)
     setIsSubmitting(true)
     try {
